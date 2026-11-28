@@ -1,9 +1,9 @@
 #!/bin/bash
-# Smoke test: ONE task with each of the four models, to see that every step runs
+# Smoke test: ONE task with each model of round 1 (configs/models.json), to see that every step runs
 # (vLLM starts, leak self-test passes, agent works, patch is scored). Run on the login node.
 #
-#   scripts/smoke_test_models.sh              submit the jobs (all four models)
-#   scripts/smoke_test_models.sh gpt-oss-120b submit only the named model(s)
+#   scripts/smoke_test_models.sh                  submit the jobs (round 1 models)
+#   scripts/smoke_test_models.sh gemma-4-31b-it   submit only the named model(s)
 #   scripts/smoke_test_models.sh --check      print one line per model with the results
 #
 # Knobs: TASK (default google__gson-2337), TIME (02:00:00), PARTITION (gpuq),
@@ -17,11 +17,11 @@ TIME=${TIME:-02:00:00}
 PARTITION=${PARTITION:-gpuq}
 GPU_TYPE=${GPU_TYPE:-h200}             # gpuq: h200, aiq: b200 (the Foundry needs the type)
 RB_MAX_SECONDS=${RB_MAX_SECONDS:-1800}
-ALL_MODELS="gpt-oss-120b devstral-small glm-4.7-flash qwen3-coder-next"
-gpus_for() { python3 -I -c 'import json,sys; print(next(m.get("tensor_parallel",1) for m in json.load(open("configs/models.json"))["models"] if m["name"]==sys.argv[1]))' "$1"; }   # TP = number of GPUs, from configs/models.json
+ALL_MODELS=$(scripts/models.py list 1 | tr '\n' ' ')
+gpus_for() { scripts/models.py get "$1" tensor_parallel; }   # TP = number of GPUs, from configs/models.json
 
 check() {
-  printf '%-18s %-9s %-26s %-10s %-12s %s\n' MODEL SELFTEST STOP LOG_LINES PATCH_BYTES OUTCOME
+  printf '%-22s %-9s %-26s %-10s %-12s %s\n' MODEL SELFTEST STOP LOG_LINES PATCH_BYTES OUTCOME
   for M in $ALL_MODELS; do
     python3 -I - "$RUNS/$(cat logs/smoke-experiment.txt 2>/dev/null || echo none)/$M/$TASK" "$M" <<'EOF'
 import json, os, sys
@@ -35,7 +35,7 @@ def size(f):
 lines = sum(1 for _ in open(os.path.join(d, "trajectory.jsonl"))) if size("trajectory.jsonl") else 0
 run = j("run.json", "status")
 stop = j("agent.json", "stop_reason") if run in ("ok", "missing") else "run:" + run
-print(f"{m:18} {j('selftest.json','passed'):9} {stop:26} {lines:<10} {size('candidate.patch'):<12} {j('result.json','outcome')}")
+print(f"{m:22} {j('selftest.json','passed'):9} {stop:26} {lines:<10} {size('candidate.patch'):<12} {j('result.json','outcome')}")
 EOF
   done
   cat <<'EOF'

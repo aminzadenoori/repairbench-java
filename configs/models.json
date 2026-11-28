@@ -1,43 +1,72 @@
 {
-  "_note": "Four open-weight LLMs from Hugging Face, one per vendor. Weights are downloaded once to MODELS_ROOT on shared storage and mounted read-only; one vLLM server per GPU node, agents send requests to it. Check each model card and your vLLM version for the exact parser flags before the first run.",
+  "_note": "Open-weight LLMs from Hugging Face, served by vLLM in its sealed Apptainer container (environments/vllm.def; rebuild it with a vLLM release >= every model's min_vllm). Weights are downloaded once to MODELS_ROOT and mounted read-only. Round 1 = the first experiment: replicate the results on the three models studied so far. Round 2 = the extension, to be confirmed. tensor_parallel = number of GPUs. Flags follow each model's vLLM recipe / model card; check them against your vLLM version (min_vllm) before the first run. scripts/models.py reads this file.",
   "models": [
     {
-      "name": "qwen3-coder-next",
-      "hf_repo": "Qwen/Qwen3-Coder-Next",
+      "name": "deepseek-v4-flash",
+      "round": 1,
+      "hf_repo": "deepseek-ai/DeepSeek-V4-Flash",
+      "vendor": "DeepSeek",
+      "architecture": "MoE, 284B total / 13B active (vLLM recipe; called 291B in our notes), FP8",
+      "min_vllm": "0.20.0",
+      "tensor_parallel": 8,
+      "_tp_note": "vLLM recipe default: 8 x H200, tensor + expert parallel. The FP8 weights (~290 GB) may also fit 4 x H200 with less KV cache: set TP=4 and --gres=gpu:h200:4 to try. Confirm the exact checkpoint used in the earlier study (e.g. the -0731 release).",
+      "vllm_args": ["--trust-remote-code", "--kv-cache-dtype", "fp8", "--block-size", "256",
+                    "--enable-expert-parallel", "--tokenizer-mode", "deepseek_v4",
+                    "--enable-auto-tool-choice", "--tool-call-parser", "deepseek_v4",
+                    "--reasoning-parser", "deepseek_v4"]
+    },
+    {
+      "name": "qwen3-coder-next-fp8",
+      "round": 1,
+      "hf_repo": "Qwen/Qwen3-Coder-Next-FP8",
       "vendor": "Alibaba Qwen",
-      "licence": "Apache-2.0",
-      "architecture": "MoE, about 80B total / 3B active (model card); bf16 weights ~160 GB, so 2 x H200",
+      "architecture": "MoE, 80B total / 3B active, FP8 (~80 GB)",
+      "min_vllm": "0.15.0",
       "tensor_parallel": 2,
       "vllm_args": ["--max-model-len", "262144", "--gpu-memory-utilization", "0.95", "--max-num-seqs", "16",
                     "--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder", "--trust-remote-code"]
     },
     {
-      "name": "gpt-oss-120b",
+      "name": "gemma-4-31b-it",
+      "round": 1,
+      "hf_repo": "google/gemma-4-31B-it",
+      "vendor": "Google",
+      "architecture": "dense 31B, bf16 (~62 GB): one 80 GB GPU (vLLM Gemma 4 guide)",
+      "min_vllm": "",
       "tensor_parallel": 1,
-      "hf_repo": "openai/gpt-oss-120b",
-      "vendor": "OpenAI (open weights)",
-      "licence": "Apache-2.0",
-      "architecture": "MoE, 117B total / 5.1B active, MXFP4; fits one 80 GB GPU",
-      "vllm_args": ["--enable-auto-tool-choice", "--tool-call-parser", "openai"]
+      "vllm_args": ["--enable-auto-tool-choice", "--tool-call-parser", "gemma4", "--reasoning-parser", "gemma4"]
     },
     {
-      "name": "devstral-small",
-      "tensor_parallel": 1,
-      "hf_repo": "mistralai/Devstral-Small-2507",
-      "vendor": "Mistral AI",
-      "licence": "Apache-2.0",
-      "architecture": "dense 24B, trained for agentic software engineering",
-      "vllm_args": ["--tokenizer-mode", "mistral", "--config-format", "mistral", "--load-format", "mistral",
-                    "--enable-auto-tool-choice", "--tool-call-parser", "mistral"]
-    },
-    {
-      "name": "glm-4.7-flash",
-      "tensor_parallel": 1,
+      "name": "glm-flash",
+      "round": 2,
       "hf_repo": "zai-org/GLM-4.7-Flash",
       "vendor": "Zhipu AI (Z.ai)",
-      "licence": "see model card",
       "architecture": "see model card",
+      "_note": "\"GLM flash\" in the plan: GLM-4.7-Flash, or zai-org/GLM-5.3-Flash. To be confirmed.",
+      "min_vllm": "",
+      "tensor_parallel": 1,
       "vllm_args": ["--enable-auto-tool-choice", "--tool-call-parser", "glm47", "--reasoning-parser", "glm45"]
+    },
+    {
+      "name": "glm-5.3",
+      "round": 2,
+      "hf_repo": "zai-org/GLM-5.3",
+      "vendor": "Zhipu AI (Z.ai)",
+      "architecture": "MoE, 743B total / 39B active, native FP8 (vLLM recipe)",
+      "min_vllm": "0.29.0",
+      "tensor_parallel": 8,
+      "vllm_args": ["--tokenizer-mode", "glm5_next", "--kv-cache-dtype", "fp8",
+                    "--enable-auto-tool-choice", "--tool-call-parser", "glm47", "--reasoning-parser", "glm47"]
+    },
+    {
+      "name": "gpt-oss-120b",
+      "round": 2,
+      "hf_repo": "openai/gpt-oss-120b",
+      "vendor": "OpenAI (open weights)",
+      "architecture": "MoE, 117B total / 5.1B active, MXFP4; fits one 80 GB GPU",
+      "min_vllm": "",
+      "tensor_parallel": 1,
+      "vllm_args": ["--enable-auto-tool-choice", "--tool-call-parser", "openai"]
     }
   ]
 }

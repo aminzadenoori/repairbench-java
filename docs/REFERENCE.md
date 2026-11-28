@@ -25,6 +25,14 @@
 | `scripts/run_experiment.sh <model> <socket> list out IMAGES CACHE runs` | 2+3 | agent + evaluation over a task list, into `runs/$RB_EXPERIMENT/<model>/` |
 | `scripts/summarize.py out runs/<experiment>` | 3 | `metrics.json` + `STATS.md` |
 | `scripts/new_id.sh` | | prints a unique `<user>_<timestamp>_<random>` name |
+| `scripts/models.py list [round] \| get <model> <field> \| args <model>` | — | reads `configs/models.json` (round 1: the first experiment) |
+| `scripts/check_task_image.sh out IMAGES CACHE <id>` | test | one task's image: present, checksum, caches, workspace, starts sealed, no internet, Java, build tool |
+| `scripts/slurm_check_images.sh` | test | the image check of all tasks as a Slurm array |
+| `scripts/summarize_image_check.py out [--allow-failures]` | test | `out/images_ok.txt`; exit 1 unless every image works |
+| `scripts/slurm_check_model_access.sh` | test | one model: sealed vLLM on all its GPUs, no internet, tensor parallel really on every GPU, every image reaches it |
+| `scripts/check_model_access.sh out IMAGES CACHE <model> <socket> [list]` | test | every image, sealed like the agent's container, asks the model one question through the agent's proxy |
+| `scripts/summarize_model_access.py out <model>...` | test | exit 1 unless every image reached every model |
+| `scripts/run_benchmark.sh [--test-only] [--dry-run]` | all | test → gold check → benchmark, as dependent Slurm jobs, one model at a time |
 | `scripts/check_multi_gpu.sh [model] [gpus]` | 2 | on a GPU node: the model runs across all its GPUs in the sealed container |
 | `tests/e2e_fake.sh` | — | the whole pipeline with stand-ins |
 | `scripts/setup_shared.sh [folder] [--move work]` | — | creates/checks the group's shared folder (default `/hpc/home/scratch/repairbench-java`) |
@@ -100,7 +108,8 @@ split -n l/8 out/validated_tasks.txt part_
   them add more;
 - bundles: small for gson and the Jackson repos, hundreds of MB per task for trino, dubbo and
   rocketmq;
-- model weights: hundreds of GB for the four models (qwen3-coder-next alone about 160 GB).
+- model weights: hundreds of GB (round 1: DeepSeek-V4-Flash about 290 GB in FP8, Qwen3-Coder-Next-FP8
+  about 80 GB, Gemma-4-31B about 62 GB).
 
 On the Foundry, keep these once for the whole group in `/hpc/home/scratch` (see `RB_SHARED`):
 the lab folders `/hpc/home/<lab>` have a 15 TB soft / 20 TB hard limit, the shared scratch area

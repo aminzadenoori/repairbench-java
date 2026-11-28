@@ -11,7 +11,7 @@
 #   configs/models.json; give "" to keep that default and still name the instance.
 # instance-name defaults to rbvllm_<id>, <id> being the socket's folder name.
 #   e.g. SOCK=/tmp/$USER-rb/$(scripts/new_id.sh)/vllm.sock
-#        scripts/serve_model.sh gpt-oss-120b "$SOCK"
+#        scripts/serve_model.sh gemma-4-31b-it "$SOCK"
 # Agent containers mount the socket folder and reach it via agent/uds_proxy.py.
 # Stays in the foreground while the server runs; stopping it stops the instance.
 set -euo pipefail
@@ -26,15 +26,9 @@ VLLM_SIF=${VLLM_SIF:?set VLLM_SIF to an Apptainer image with vLLM}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 [[ -d $MODELS_ROOT/$NAME ]] || { echo "model $NAME not found in $MODELS_ROOT" >&2; exit 2; }
 
-mapfile -t ARGS < <(python3 -I -c '
-import json, sys
-for m in json.load(open(sys.argv[1]))["models"]:
-    if m["name"] == sys.argv[2]:
-        print(m.get("tensor_parallel", 1)); print("\n".join(m["vllm_args"])); break
-else:
-    sys.exit("unknown model " + sys.argv[2])' "$HERE/configs/models.json" "$NAME")
-[[ -n $TP ]] || TP=${ARGS[0]}
-ARGS=("${ARGS[@]:1}")
+"$HERE/scripts/models.py" get "$NAME" hf_repo >/dev/null      # unknown model: stop here
+[[ -n $TP ]] || TP=$("$HERE/scripts/models.py" get "$NAME" tensor_parallel)
+mapfile -t ARGS < <("$HERE/scripts/models.py" args "$NAME")
 
 SOCKDIR=$(dirname "$SOCK"); mkdir -p "$SOCKDIR"; rm -f "$SOCK"
 STATE=$SOCKDIR/vllm-state-$INST                       # writable caches for vLLM/torch/triton

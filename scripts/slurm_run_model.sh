@@ -5,14 +5,16 @@
 # the job makes a new unique one (printed at the top of its log). Resubmit with the same
 # RB_EXPERIMENT to resume: finished tasks are skipped.
 #
-#   sbatch --export=ALL,MODEL=gpt-oss-120b,TP=1 --gres=gpu:h200:1 scripts/slurm_run_model.sh
-#   sbatch --export=ALL,MODEL=qwen3-coder-next --gres=gpu:h200:2 scripts/slurm_run_model.sh
+#   sbatch --export=ALL,MODEL=gemma-4-31b-it       --gres=gpu:h200:1 scripts/slurm_run_model.sh
+#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8 --gres=gpu:h200:2 scripts/slurm_run_model.sh
+# scripts/run_benchmark.sh submits these for you, one model at a time, after the test.
 # TP (number of GPUs) defaults to the model's "tensor_parallel" in configs/models.json;
 # --gres must ask for that many GPUs.
 # Optional: RB_EXPERIMENT=<name> (default: a new <user>_<timestamp>_<random>),
 #           TASKS=<file with instance ids> (default: out/validated_tasks.txt),
 #           WORKERS=<agents in parallel against the one vLLM server> (default 4)
 #
+#SBATCH --account=aqua_login
 #SBATCH --job-name=rb-model
 #SBATCH --partition=gpuq
 #SBATCH --gres=gpu:h200:1         # the Foundry needs the GPU type (aiq partition: gpu:b200:N)
@@ -29,8 +31,8 @@ mkdir -p logs
 source scripts/env.sh
 export APPTAINER_TMPDIR=/tmp/$USER/apptainer-tmp && mkdir -p "$APPTAINER_TMPDIR"
 
-MODEL=${MODEL:?set MODEL, e.g. --export=ALL,MODEL=gpt-oss-120b}
-TP=${TP:-$(python3 -I -c 'import json,sys; print(next(m.get("tensor_parallel",1) for m in json.load(open("configs/models.json"))["models"] if m["name"]==sys.argv[1]))' "$MODEL")}
+MODEL=${MODEL:?set MODEL, e.g. --export=ALL,MODEL=gemma-4-31b-it}
+TP=${TP:-$(scripts/models.py get "$MODEL" tensor_parallel)}
 TASKS=${TASKS:-$OUT/validated_tasks.txt}
 # Both containers run on THIS node, both with no network: vLLM answers on a socket file on
 # local disk; every agent container mounts that folder and reaches it through its own

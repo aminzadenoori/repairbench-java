@@ -18,7 +18,7 @@ Tools given to the model:
 File edits also run inside the sandbox (through `cat`), with paths confined to the
 repository and .git off limits. Uses only the Python standard library.
 
-    python3 agent.py --base-url http://127.0.0.1:8000/v1 --model qwen3-coder-next \
+    python3 agent.py --base-url http://127.0.0.1:8000/v1 --model qwen3-coder-next-fp8 \
         --exec-prefix '["apptainer","exec","--pwd","/work/repo","instance://rb_x"]' \
         --repo-dir /work/repo --problem problem_statement.md \
         --trajectory traj.jsonl [--max-steps 100] [--max-seconds 3600]
