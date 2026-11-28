@@ -133,16 +133,24 @@ source scripts/env.sh
 
 scripts/prepare_all.sh "$OUT"                             # the 250 task folders
 
-# On the cluster, ONE command does it all, in a safe order (Slurm jobs that wait for each other):
+# On the cluster, ONE command does it all, as Slurm jobs that wait for each other. Only ONE
+# vLLM server runs at a time: the models go one after the other.
+#   TEST
 #   1. image check of every task: pulled, matches its checksum, starts sealed, no internet,
 #      Java and the build tool work  (scripts/check_task_image.sh, out/image_check/)
 #   2. STOP unless every image works  (RB_ALLOW_IMAGE_FAILURES=1: go on with the good ones)
-#   3. gold check of every task, 4. its score -> out/validated_tasks.txt
-#   5. one job per round 1 model (configs/models.json), all in one experiment
+#   3. each round 1 model in turn: start its vLLM, and every image, started sealed like the
+#      agent's container, must get an answer from it  (scripts/check_model_access.sh)
+#   4. STOP unless every image reached every model
+#   BENCHMARK
+#   5. gold check of every task + its score -> out/validated_tasks.txt
+#   6. each model in turn: agents + evaluation, all in one experiment
 export RB_EXPERIMENT=replicate-round1                     # optional: name the experiment
 scripts/run_benchmark.sh --dry-run                        # see the jobs first
-scripts/run_benchmark.sh                                  # submit
-python3 scripts/summarize_image_check.py "$OUT"           # image check results, any time
+scripts/run_benchmark.sh --test-only                      # only the test (steps 1-4)
+scripts/run_benchmark.sh                                  # test, then the benchmark
+python3 scripts/summarize_image_check.py "$OUT"           # test results, any time
+python3 scripts/summarize_model_access.py "$OUT" $(scripts/models.py list 1)
 # later models (round 2): ROUND=2 scripts/run_benchmark.sh ; one model: MODELS=gemma-4-31b-it ...
 
 # The same by hand:

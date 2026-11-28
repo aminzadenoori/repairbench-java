@@ -25,7 +25,10 @@
 | `scripts/check_task_image.sh out IMAGES CACHE <id>` | 0 | image check of one task: present, checksum, caches, workspace, starts sealed, no internet, Java, build tool |
 | `scripts/slurm_check_images.sh` | 0 | the image check of all tasks as a Slurm array |
 | `scripts/summarize_image_check.py out [--allow-failures]` | 0 | `out/image_check/summary.json`, `out/images_ok.txt`; exit 1 unless all images work |
-| `scripts/run_benchmark.sh [--dry-run]` | 0–3 | image check → gold check → models of a round, as dependent Slurm jobs |
+| `scripts/check_model_access.sh out IMAGES CACHE <model> <socket> [list]` | 0 | every task image, started sealed like the agent's container, asks the running model one question through the agent's forwarder |
+| `scripts/slurm_check_model_access.sh` | 0 | one model: start vLLM, run the access check over all images, stop |
+| `scripts/summarize_model_access.py out <model>...` | 0 | exit 1 unless every image reached every model |
+| `scripts/run_benchmark.sh [--test-only] [--dry-run]` | 0–3 | test (image check; each model in turn: access check) → gold check → each model in turn: benchmark, as dependent Slurm jobs; one vLLM at a time |
 | `scripts/run_agent.sh <task> <model> <socket> IMAGES CACHE runs` | 2 | one model on one task, with leak self-test; agent inside the sealed container (`RB_AGENT_WHERE=host` to run it outside) |
 | `scripts/leak_selftest.sh out.json history hidden -- <exec>` | 2 | the sandbox checks, on their own |
 | `scripts/evaluate_candidate.sh <task> <run_dir> IMAGES CACHE` | 3 | score one `candidate.patch` |

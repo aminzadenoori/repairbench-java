@@ -132,6 +132,13 @@ RB_AGENT_WHERE=container "$ROOT/scripts/run_agent.sh" "$TASK" fake-model "$SRV" 
 check "$T/runs/fake-model/demo__calc-1/run.json" "d['status']=='ok' and d['agent_location']=='container'"
 "$ROOT/scripts/evaluate_candidate.sh" "$TASK" "$T/runs/fake-model/demo__calc-1" "$T/images" "$T/cache" >/dev/null
 check "$T/runs/fake-model/demo__calc-1/result.json" 'd["outcome"]=="resolved"'
+# every image reaches the running model, sealed, through the agent's own forwarder
+echo demo__calc-1 > "$T/access-list.txt"
+RB_RUNTIME=frozen "$ROOT/scripts/check_model_access.sh" "$OUT" "$T/images" "$T/cache" fake-model "$SRV" "$T/access-list.txt" >/dev/null
+check "$OUT/model_access/fake-model/demo__calc-1.json" "d['ok'] and d['via']=='container' and d['detail']['ok']"
+echo demo__calc-1 > "$OUT/images_ok.txt"
+python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model | grep -q "ALL 1 IMAGES REACH ALL 1 MODELS" && echo "every image reaches the model" || { echo "FAIL: model access summary"; exit 1; }
+if python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model other-model >/dev/null; then echo "FAIL: a model nobody checked must fail the summary"; exit 1; fi
 kill $SERVE; wait $SERVE 2>/dev/null || true
 [[ ! -e $SRV ]] && echo "stopping serve_model.sh stops vLLM and removes the socket" || { echo "FAIL: socket left behind"; exit 1; }
 
@@ -159,19 +166,31 @@ if python3 -I "$ROOT/scripts/summarize_image_check.py" "$OUT" >/dev/null; then e
 echo "broken image -> image check fails -> no benchmark"
 rm -f "$T/images/tasks/demo__calc-1.sif.sha256"
 
-# The whole chain, as it would be submitted (dry run: nothing is submitted).
-DRY=$(cd "$ROOT" && OUT=$OUT MODELS=fake-model RB_EXPERIMENT=e2e scripts/run_benchmark.sh --dry-run 2>&1)
-python3 -I - "$DRY" <<'EOF' && echo "run_benchmark.sh: image check -> summary -> gold check -> score -> task list -> model, each waiting for the one before" || { echo "FAIL: run_benchmark.sh"; echo "$DRY"; exit 1; }
-import sys
+# The whole chain, as it would be submitted (dry run: nothing is submitted). One model at a time.
+cat > "$T/models3.json" <<'EOF'
+{"models": [{"name": "m1", "round": 1, "hf_repo": "x/m1", "tensor_parallel": 2, "vllm_args": []},
+            {"name": "m2", "round": 1, "hf_repo": "x/m2", "tensor_parallel": 1, "vllm_args": []}]}
+EOF
+DRY=$(cd "$ROOT" && RB_MODELS_CONFIG=$T/models3.json OUT=$OUT RB_EXPERIMENT=e2e scripts/run_benchmark.sh --dry-run 2>&1)
+python3 -I - "$DRY" <<'EOF' && echo "run_benchmark.sh: image check -> access test m1 -> m2 -> summary -> gold -> benchmark m1 -> m2, one vLLM at a time" || { echo "FAIL: run_benchmark.sh"; echo "$DRY"; exit 1; }
+import re, sys
 lines = [l for l in sys.argv[1].splitlines() if l.startswith("sbatch ")]
-order = ["slurm_check_images.sh", "summarize_image_check.py", "slurm_gold.sh", "score_gold.py", "benchmark_tasks.txt", "slurm_run_model.sh"]
-assert len(lines) == 6, lines
-for line, what in zip(lines, order):
-    assert what in line, (what, line)
-assert "afterok:JOB[image check summary]" in lines[2] and "afterany:JOB[image check" in lines[1]
-assert "--gres=gpu:h200:1" in lines[5] and "MODEL=fake-model" in lines[5] and "RB_EXPERIMENT=e2e" in lines[5]
+what = ["slurm_check_images.sh", "summarize_image_check.py", "rb-access-m1", "rb-access-m2", "summarize_model_access.py",
+        "slurm_gold.sh", "score_gold.py", "benchmark_tasks.txt", "rb-m1", "rb-m2"]
+assert len(lines) == len(what), lines
+for line, w in zip(lines, what):
+    assert w in line, (w, line)
+dep = lambda l: re.search(r"--dependency=(\S+)", l).group(1)
+assert dep(lines[2]) == "afterok:JOB[image check summary]"
+assert dep(lines[3]) == "afterany:JOB[access test m1 (2 GPU)]"        # m2 waits for m1
+assert dep(lines[4]) == "afterany:JOB[access test m2 (1 GPU)]"
+assert dep(lines[5]) == "afterok:JOB[access test summary]"            # benchmark only if the test passed
+assert dep(lines[9]) == "afterany:JOB[benchmark m1 (2 GPU)]"           # m2 waits for m1
+assert "--gres=gpu:h200:2" in lines[2] and "--gres=gpu:h200:1" in lines[3] and "RB_EXPERIMENT=e2e" in lines[9]
 assert all("--kill-on-invalid-dep=yes" in l for l in lines)
 EOF
+N_TEST=$(cd "$ROOT" && RB_MODELS_CONFIG=$T/models3.json OUT=$OUT scripts/run_benchmark.sh --dry-run --test-only 2>&1 | grep -c '^sbatch')
+[[ $N_TEST == 5 ]] && echo "--test-only submits only the test" || { echo "FAIL: --test-only ($N_TEST jobs)"; exit 1; }
 unset RB_MODELS_CONFIG
 
 echo "ALL E2E CHECKS PASSED"
