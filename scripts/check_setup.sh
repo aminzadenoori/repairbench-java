@@ -190,6 +190,12 @@ section "4. Models and GPU (only on the node that serves the model)"
 if have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then ok "GPU: $(nvidia-smi -L | head -1 | cut -c1-70) ($(nvidia-smi -L | wc -l) total)"; need gpu ok
 else warn "no GPU visible on this node" "fine on a login node; Stage 2 must run where nvidia-smi works"; need gpu no; fi
 if have hf || have huggingface-cli; then ok "Hugging Face CLI installed"; else warn "Hugging Face CLI missing" "pip install -U 'huggingface_hub[cli]'  (only for scripts/download_models.sh)"; need models no; fi
+if unshare --user --map-root-user --net true 2>/dev/null; then
+  ok "network namespaces work (vLLM runs without internet: unshare --user --net)"
+else
+  fail "cannot create a network namespace (unshare --user --net): vLLM could not be cut off from the internet" \
+      "ask the admins to allow unprivileged user namespaces (sysctl user.max_user_namespaces > 0)"
+fi
 if [[ -x $RB_VLLM_VENV/bin/python && -x $RB_VLLM_VENV/bin/vllm ]]; then
   VV=$("$RB_VLLM_VENV/bin/python" -c 'import importlib.metadata as m; print(m.version("vllm"))' 2>/dev/null || echo "?")
   NEED=$(for m in $(scripts/models.py list 1); do scripts/models.py get "$m" min_vllm; done | sort -V | tail -1)

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Stages 2+3 for ONE model as a Slurm job on the Foundry GPU nodes: start vLLM (plain
-# `vllm serve` from the venv, no container) on the allocated GPUs, wait until it answers,
-# run agent + evaluation over a task list in sealed containers, stop vLLM.
+# `vllm serve` from the venv, no container, in a network namespace without internet) on the
+# allocated GPUs, wait until it answers on its socket, run agent + evaluation over a task list
+# in sealed containers, stop vLLM.
 # Results go to $RUNS/$RB_EXPERIMENT/<model>/; without RB_EXPERIMENT the job makes a new unique
 # one (printed at the top of its log). Resubmit with the same RB_EXPERIMENT to resume:
 # finished tasks are skipped.
@@ -11,9 +12,6 @@
 # --gres must ask for the model's GPU count: scripts/models.py get <model> tensor_parallel
 # (or set TP). scripts/run_benchmark.sh submits these for you, after the image check.
 #
-# Using a vLLM server that already runs (scripts/slurm_vllm_serve.sh): give its address and
-# no GPUs, e.g.  sbatch --export=ALL,MODEL=...,VLLM_URL=$(cat logs/vllm-<model>-<job>.url) \
-#                       --gres=none scripts/slurm_run_model.sh
 # Optional: RB_EXPERIMENT=<name> (default: a new <user>_<timestamp>_<random>),
 #           TASKS=<file with instance ids> (default: out/validated_tasks.txt),
 #           WORKERS=<agents in parallel against the one vLLM server> (default 4)
@@ -38,9 +36,10 @@ export APPTAINER_TMPDIR=/tmp/$USER/apptainer-tmp && mkdir -p "$APPTAINER_TMPDIR"
 MODEL=${MODEL:?set MODEL, e.g. --export=ALL,MODEL=qwen3-coder-next-fp8}
 TP=${TP:-$(scripts/models.py get "$MODEL" tensor_parallel)}
 TASKS=${TASKS:-$OUT/validated_tasks.txt}
-# vLLM runs on this node outside any container, on a TCP port of its own; a bridge makes it
-# answer on a socket file too. Every agent container is sealed (--network none), mounts that
-# socket's folder and reaches the model through its own forwarder at 127.0.0.1:8000.
+# vLLM and the agent containers run on THIS node, neither with internet: vLLM in its own
+# network namespace, answering on a socket file on local disk; every agent container is sealed
+# (--network none), mounts that socket's folder and reaches it through its own proxy at
+# 127.0.0.1:8000 (agent/in_container.sh).
 # Unique names (scripts/new_id.sh: <user>_<timestamp>_<random>) for this job's server,
 # and for the experiment folder unless RB_EXPERIMENT names one (same name = resume / add a model).
 RUN_ID=$(scripts/new_id.sh)
@@ -50,13 +49,8 @@ export RB_EXPERIMENT=${RB_EXPERIMENT:-$(scripts/new_id.sh)}
 echo "experiment $RB_EXPERIMENT  ->  results in $RUNS/$RB_EXPERIMENT/$MODEL/   (job ${SLURM_JOB_ID:-local}, run id $RUN_ID)"
 echo "node $(hostname)  model $MODEL  tasks $(grep -c . "$TASKS")"
 
-if [[ -n ${VLLM_URL:-} ]]; then                 # a server that already runs elsewhere
-  echo "using the running vLLM server $VLLM_URL"
-  scripts/connect_model.sh "$VLLM_URL" "$SOCK" >"$VLOG" 2>&1 &
-else
-  echo "starting vLLM here: tensor-parallel $TP"; nvidia-smi -L
-  scripts/serve_model.sh "$MODEL" "$SOCK" "$TP" >"$VLOG" 2>&1 &
-fi
+echo "starting vLLM here: tensor-parallel $TP"; nvidia-smi -L
+scripts/serve_model.sh "$MODEL" "$SOCK" "$TP" >"$VLOG" 2>&1 &
 VLLM=$!
 trap 'kill $VLLM 2>/dev/null || true; wait $VLLM 2>/dev/null || true; rm -rf "$(dirname "$SOCK")"' EXIT
 
@@ -69,7 +63,10 @@ done
 ready || { echo "vLLM not ready after 60 min:"; tail -40 "$VLOG"; exit 1; }
 SERVED=$(curl -s --unix-socket "$SOCK" http://localhost/v1/models | python3 -I -c 'import json,sys; print(" ".join(m["id"] for m in json.load(sys.stdin)["data"]))')
 [[ " $SERVED " == *" $MODEL "* ]] || { echo "the server answers as '$SERVED', not $MODEL"; exit 1; }
-echo "vLLM ready: $MODEL via $SOCK ($(cat "$(dirname "$SOCK")/vllm.url"))"
+cp "$(dirname "$SOCK")/vllm-selftest.json" "logs/vllm-selftest-$MODEL-$RUN_ID.json"
+python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["vllm_network_sealed"] else 1)' \
+  "logs/vllm-selftest-$MODEL-$RUN_ID.json" || { echo "ABORT: vLLM can reach the internet"; exit 1; }
+echo "vLLM ready: $MODEL on $SOCK, no internet"
 
 # WORKERS agents share the one vLLM server: the task list is split into WORKERS parts and
 # each part runs in its own process (each builds Java, so keep WORKERS <= cpus / 8).

@@ -18,9 +18,7 @@
 | `scripts/validate_task.sh <task> IMAGES CACHE [reps]` | 1 | ORACLE/BASE validation of one task |
 | `scripts/warm_dependencies.sh <task> CACHE IMAGES [jdk]` | 1 | built runtime: download one task's dependencies |
 | `scripts/download_models.sh [name ...]` | 2 | Hugging Face weights to `MODELS_ROOT` |
-| `scripts/serve_model.sh <name> [socket] [tp]` | 2 | `vllm serve` from the venv (no container) on a free port of this node, plus the bridge to a socket file for the sealed agents |
-| `scripts/connect_model.sh <url> [socket]` | 2 | bridge to a vLLM server that already runs (e.g. on another node) |
-| `scripts/slurm_vllm_serve.sh` | 2 | a long-running vLLM server for one model as its own Slurm job; address in `logs/vllm-<model>-<job>.url` |
+| `scripts/serve_model.sh <name> [socket] [tp]` | 2 | `vllm serve` from the venv (no container) in its own network namespace (no internet, checked first), on a socket file for the sealed agents |
 | `scripts/models.py list [round] \| get <model> <field> \| args <model>` | — | reads `configs/models.json` |
 | `scripts/check_task_image.sh out IMAGES CACHE <id>` | 0 | image check of one task: present, checksum, caches, workspace, starts sealed, no internet, Java, build tool |
 | `scripts/slurm_check_images.sh` | 0 | the image check of all tasks as a Slurm array |
@@ -90,7 +88,7 @@ Set per task in `manifest.json` and `metadata.json`:
 
 Every instance and every run uses its own folders, so jobs can share `out/`, `runs/` and the
 image folder. Names that could clash carry a unique `<user>_<timestamp>_<random>` id
-(`scripts/new_id.sh`): the vLLM socket folder `/tmp/$USER-rb/<id>/` (vLLM itself takes a free port)
+(`scripts/new_id.sh`): the vLLM socket folder `/tmp/$USER-rb/<id>/`
 and logs, and the experiment folder when `RB_EXPERIMENT` is not set. Two experiments only share
 results if they are given the same `RB_EXPERIMENT`, and then their settings must match.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for `vllm serve` (tests only): records its arguments in $FAKE_VLLM_ARGS, then
-serves the scripted fake model (tests/fake/model_server.py) on --port, under --served-model-name."""
+serves the scripted fake model (tests/fake/model_server.py) on --uds (or --port), under
+--served-model-name."""
 import json
 import os
 import sys
@@ -15,4 +16,4 @@ if os.environ.get("FAKE_VLLM_ARGS"):
         f.write(json.dumps(args) + "\n")
 os.environ["FAKE_MODEL_NAME"] = val("--served-model-name", "fake-model")
 server = Path(__file__).resolve().parents[2] / "model_server.py"
-os.execv(sys.executable, [sys.executable, str(server), val("--port", "8000")])
+os.execv(sys.executable, [sys.executable, str(server), val("--uds") or val("--port", "8000")])

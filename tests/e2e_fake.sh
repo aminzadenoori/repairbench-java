@@ -104,29 +104,31 @@ if RB_RUNTIME=built RB_EXPERIMENT=e1 RB_MAX_STEPS=5 "$ROOT/scripts/run_experimen
 fi
 grep -q "other settings" "$T/x5.log" && echo "same name, other settings -> stopped" || { echo "FAIL: same name, other settings -> stopped"; exit 1; }
 
-# vLLM outside any container: serve_model.sh runs `vllm serve` from a venv (here a stand-in
-# venv whose vllm serves the scripted model on TCP), plus the bridge to a socket file; the
-# sealed agent container reaches it through that socket.
+# vLLM outside any container but without internet: serve_model.sh runs `vllm serve` from a venv
+# (here a stand-in venv whose vllm serves the scripted model) in its own network namespace, on a
+# socket file; the sealed agent container reaches it through that socket, as before.
 cat > "$T/models.json" <<'EOF'
 {"models": [{"name": "fake-model", "round": 1, "hf_repo": "fake/model", "tensor_parallel": 1,
              "vllm_args": ["--enable-auto-tool-choice", "--tool-call-parser", "fake"]}]}
 EOF
 export RB_MODELS_CONFIG=$T/models.json
+mkdir -p "$T/models/fake-model" && echo '{}' > "$T/models/fake-model/config.json"   # weights on disk
 SRV=$T/srv/vllm.sock
-RB_VLLM_VENV="$ROOT/tests/fake/venv" RB_CUDA_MODULE="" CUDA_VISIBLE_DEVICES=0 FAKE_VLLM_ARGS="$T/vllm-args.jsonl" \
-  "$ROOT/scripts/serve_model.sh" fake-model "$SRV" > "$T/serve.log" 2>&1 &
+MODELS_ROOT=$T/models RB_VLLM_VENV="$ROOT/tests/fake/venv" RB_CUDA_MODULE="" CUDA_VISIBLE_DEVICES=0 \
+  FAKE_VLLM_ARGS="$T/vllm-args.jsonl" "$ROOT/scripts/serve_model.sh" fake-model "$SRV" > "$T/serve.log" 2>&1 &
 SERVE=$!
 for _ in $(seq 1 50); do curl -sf --unix-socket "$SRV" http://localhost/v1/models >/dev/null 2>&1 && break; sleep 0.2; done
-curl -sf --unix-socket "$SRV" http://localhost/v1/models | grep -q '"fake-model"' && echo "vLLM (venv, no container) answers through the bridge socket" || { echo "FAIL: serve_model.sh"; cat "$T/serve.log"; exit 1; }
-python3 -I - "$T/vllm-args.jsonl" <<'EOF' && echo "vllm serve got --host 127.0.0.1, a free port, TP 1 and the model's flags" || { echo "FAIL: vllm args"; exit 1; }
+curl -sf --unix-socket "$SRV" http://localhost/v1/models | grep -q '"fake-model"' && echo "vLLM (venv, no container) answers on its socket" || { echo "FAIL: serve_model.sh"; cat "$T/serve.log"; exit 1; }
+check "$T/srv/vllm-selftest.json" 'd["vllm_network_sealed"] and set(d["probes"].values())=={"blocked"}'
+echo "vLLM's network namespace has no internet"
+python3 -I - "$T/vllm-args.jsonl" "$T/models/fake-model" "$SRV" <<'EOF' && echo "vllm serve got the weights on disk, --uds, TP 1 and the model's flags; no TCP port" || { echo "FAIL: vllm args"; exit 1; }
 import json, sys
 a = json.loads(open(sys.argv[1]).readline())
 v = lambda f: a[a.index(f) + 1]
-assert a[:2] == ["serve", "fake/model"], a
-assert v("--host") == "127.0.0.1" and int(v("--port")) > 1024 and v("--tensor-parallel-size") == "1", a
-assert v("--served-model-name") == "fake-model" and v("--tool-call-parser") == "fake", a
+assert a[:2] == ["serve", sys.argv[2]], a
+assert v("--uds") == sys.argv[3] and "--port" not in a and "--host" not in a, a
+assert v("--tensor-parallel-size") == "1" and v("--served-model-name") == "fake-model" and v("--tool-call-parser") == "fake", a
 EOF
-grep -q '^http://127.0.0.1:[0-9]*/v1$' "$T/srv/vllm.url" && echo "address written to vllm.url" || { echo "FAIL: vllm.url"; exit 1; }
 rm -rf "$T/runs/fake-model"
 RB_AGENT_WHERE=container "$ROOT/scripts/run_agent.sh" "$TASK" fake-model "$SRV" "$T/images" "$T/cache" "$T/runs"
 check "$T/runs/fake-model/demo__calc-1/run.json" "d['status']=='ok' and d['agent_location']=='container'"
@@ -141,14 +143,6 @@ python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model | grep -q
 if python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model other-model >/dev/null; then echo "FAIL: a model nobody checked must fail the summary"; exit 1; fi
 kill $SERVE; wait $SERVE 2>/dev/null || true
 [[ ! -e $SRV ]] && echo "stopping serve_model.sh stops vLLM and removes the socket" || { echo "FAIL: socket left behind"; exit 1; }
-
-# A server that already runs elsewhere (slurm_vllm_serve.sh): connect_model.sh bridges to it.
-PORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-python3 "$ROOT/tests/fake/model_server.py" "$PORT" & REMOTE=$!
-"$ROOT/scripts/connect_model.sh" "http://127.0.0.1:$PORT/v1" "$T/conn/vllm.sock" > "$T/connect.log" 2>&1 & CONN=$!
-for _ in $(seq 1 50); do curl -sf --unix-socket "$T/conn/vllm.sock" http://localhost/v1/models >/dev/null 2>&1 && break; sleep 0.2; done
-curl -sf --unix-socket "$T/conn/vllm.sock" http://localhost/v1/models | grep -q fake-model && echo "connect_model.sh reaches a running server" || { echo "FAIL: connect_model.sh"; exit 1; }
-kill $CONN $REMOTE; wait $CONN $REMOTE 2>/dev/null || true
 
 # Image check of every task before any model runs; a broken image stops the benchmark.
 mkdir -p "$T/cache/tasks/demo__calc-1" && touch "$T/cache/tasks/demo__calc-1/.done"   # as pull_task_images.sh leaves it

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Test for ONE model, as a Slurm job: start its vLLM server (plain `vllm serve`, no
-# container), then check that EVERY task image, started sealed like the agent's container,
+# container, no internet: its own network namespace), then check that EVERY task image, started sealed like the agent's container,
 # gets an answer from it (scripts/check_model_access.sh), then stop the server.
 # scripts/run_benchmark.sh runs this for the models ONE AFTER THE OTHER (one vLLM at a time).
 #
@@ -40,7 +40,10 @@ for _ in $(seq 1 240); do                      # up to 60 minutes to load (and m
   sleep 15
 done
 ready || { echo "vLLM not ready after 60 min:"; tail -40 "$VLOG"; exit 1; }
-echo "vLLM ready: $MODEL ($(cat "$(dirname "$SOCK")/vllm.url"))"
+cp "$(dirname "$SOCK")/vllm-selftest.json" "logs/vllm-selftest-$MODEL-$RUN_ID.json"
+python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["vllm_network_sealed"] else 1)' \
+  "logs/vllm-selftest-$MODEL-$RUN_ID.json" || { echo "ABORT: vLLM can reach the internet"; exit 1; }
+echo "vLLM ready: $MODEL on $SOCK, no internet"
 
 rm -rf "$OUT/model_access/$MODEL"              # a fresh result for this server
 RB_RUNTIME=${RB_RUNTIME:-frozen} scripts/check_model_access.sh "$OUT" "$IMAGES" "$CACHE" "$MODEL" "$SOCK" "${TASKS:-}"

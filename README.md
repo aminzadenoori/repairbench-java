@@ -41,8 +41,12 @@ python3 -m venv ~/LLM/.venv && ~/LLM/.venv/bin/pip install -U "vllm>=0.20.0"
 # /cm/shared/modulefiles/cuda13.0/toolkit/13.0.2, "" = none)
 ```
 
-Only the agents and the tests run in Apptainer containers, and those have no network:
-they reach vLLM through a socket file that a small bridge connects to vLLM's port.
+vLLM has **no internet** all the same: `serve_model.sh` starts it in a network namespace of its
+own (`unshare --user --net`, a Linux feature, not a container), proves from inside that the
+internet is unreachable, and only then starts `vllm serve`, which answers on a socket file
+(`--uds`). The agents run in sealed Apptainer containers (`--network none`) that mount that
+socket's folder and reach vLLM through their own proxy, as before. Since vLLM cannot download,
+**download the weights first** on a node with network: `scripts/download_models.sh` (round 1).
 
 `scripts/check_setup.sh` checks all of this for you (next section).
 
@@ -109,11 +113,12 @@ scripts/prepare_all.sh "$OUT" google/gson
 scripts/run_gold.sh "$OUT" "$IMAGES" "$CACHE" google__gson-2337
 cat "$OUT/eval_logs/google__gson-2337_result.json"        # want "resolved": true
 
-# 3. the model: start vLLM (GPU node with the model's GPUs, e.g. 2 for qwen3-coder-next-fp8)
-# vLLM itself listens on a free port of this node; the bridge also answers on a socket file
-# with a unique name (<user>_<timestamp>_<random>), which the sealed agents use.
+# 3. the model: weights once (network node), then vLLM (GPU node with the model's GPUs).
+# vLLM has no internet and answers on a socket file with a unique name
+# (<user>_<timestamp>_<random>), which the sealed agents use.
+scripts/download_models.sh qwen3-coder-next-fp8
 SOCK=/tmp/$USER-rb/$(scripts/new_id.sh)/vllm.sock
-scripts/serve_model.sh qwen3-coder-next-fp8 "$SOCK" &      # weights from the HF cache, or $MODELS_ROOT
+scripts/serve_model.sh qwen3-coder-next-fp8 "$SOCK" &      # no internet: weights from $MODELS_ROOT or the HF cache
 until curl -sf --unix-socket "$SOCK" http://localhost/v1/models >/dev/null; do sleep 10; done
 # several GPUs? check once: scripts/check_multi_gpu.sh qwen3-coder-next-fp8 2
 
@@ -132,6 +137,7 @@ cat "$RUNS/try-gson/qwen3-coder-next-fp8/google__gson-2337/result.json"   # "out
 source scripts/env.sh
 
 scripts/prepare_all.sh "$OUT"                             # the 250 task folders
+scripts/download_models.sh                                # round 1 weights (vLLM itself has no internet)
 
 # On the cluster, ONE command does it all, as Slurm jobs that wait for each other. Only ONE
 # vLLM server runs at a time: the models go one after the other.
@@ -157,10 +163,6 @@ python3 scripts/summarize_model_access.py "$OUT" $(scripts/models.py list 1)
 #   sbatch scripts/slurm_check_images.sh;  python3 scripts/summarize_image_check.py "$OUT"
 #   ./command_run_gold.sh;  python3 scripts/score_gold.py "$OUT"     # -> out/validated_tasks.txt
 #   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8 --gres=gpu:h200:2 scripts/slurm_run_model.sh
-# A long-running vLLM server as its own job, used by agent jobs on any node:
-#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8 --gres=gpu:h200:2 scripts/slurm_vllm_serve.sh
-#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8,VLLM_URL=$(cat logs/vllm-qwen3-coder-next-fp8-<job>.url) \
-#          --gres=none scripts/slurm_run_model.sh
 # or on one GPU node, one round per model:
 export RB_EXPERIMENT=main-history-none
 for M in $(scripts/models.py list 1); do
