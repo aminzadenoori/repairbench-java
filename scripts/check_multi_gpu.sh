@@ -3,8 +3,8 @@
 # Run it ON a GPU node, inside a Slurm allocation with that many GPUs, e.g.
 #   srun --partition=gpuq --gres=gpu:h200:2 --cpus-per-task=16 --mem=128G --time=1:00:00 --pty bash
 #   cd ~/repairbench-java && source scripts/env.sh
-#   scripts/check_multi_gpu.sh                     # qwen3-coder-next on its 2 GPUs
-#   scripts/check_multi_gpu.sh gpt-oss-120b 2      # any downloaded model, any GPU count
+#   scripts/check_multi_gpu.sh                          # qwen3-coder-next-fp8 on its 2 GPUs
+#   scripts/check_multi_gpu.sh gemma-4-31b-it 2         # any model, any GPU count
 #
 # It starts the model with tensor-parallel = number of GPUs, waits until it answers on its
 # socket, then checks: vLLM reports that tensor-parallel size; EVERY GPU of this job holds a
@@ -12,9 +12,8 @@
 # Then it stops the server. Exit 0 = all checks passed.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-MODEL=${1:-qwen3-coder-next}
-TP=${2:-$(python3 -I -c 'import json,sys; print(next(m.get("tensor_parallel",1) for m in json.load(open(sys.argv[1]))["models"] if m["name"]==sys.argv[2]))' "$HERE/../configs/models.json" "$MODEL")}
-: "${MODELS_ROOT:?source scripts/env.sh first}"
+MODEL=${1:-qwen3-coder-next-fp8}
+TP=${2:-$("$HERE/models.py" get "$MODEL" tensor_parallel)}
 mkdir -p "$HERE/../logs"
 
 ID=$("$HERE/new_id.sh")
@@ -47,7 +46,7 @@ fi
 ok "vLLM answers on $SOCK"
 
 # 1. vLLM itself says it uses TP GPUs
-if grep -q "tensor_parallel_size=$TP" "$LOG"; then ok "vLLM started with tensor_parallel_size=$TP"
+if grep -Eq "tensor_parallel_size(=|': )$TP\b" "$LOG"; then ok "vLLM started with tensor_parallel_size=$TP"
 else bad "the log does not show tensor_parallel_size=$TP"; fi
 
 # 2. every GPU of this job holds a large part of the model (vLLM reserves 90-95% of each)

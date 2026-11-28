@@ -64,15 +64,20 @@ Four open-weight models from Hugging Face (`configs/models.json`):
 
 | Name | Hugging Face repo |
 |---|---|
-| qwen3-coder-next | `Qwen/Qwen3-Coder-Next` |
-| gpt-oss-120b | `openai/gpt-oss-120b` |
-| devstral-small | `mistralai/Devstral-Small-2507` |
-| glm-4.7-flash | `zai-org/GLM-4.7-Flash` |
+| deepseek-v4-flash (round 1) | `deepseek-ai/DeepSeek-V4-Flash` |
+| qwen3-coder-next-fp8 (round 1) | `Qwen/Qwen3-Coder-Next-FP8` |
+| gemma-4-31b-it (round 1) | `google/gemma-4-31B-it` |
+| glm-flash, glm-5.3, gpt-oss-120b (round 2, to be confirmed) | see `configs/models.json` |
 
-One vLLM server per GPU node and model (`serve_model.sh`): an Apptainer instance with
-`--net --network none`, weights mounted read-only, Hugging Face offline. Having no network,
-it answers on a Unix socket file on the node's local `/tmp`. All agent containers of the
-round share it; then it is stopped and the next model is loaded. For each task, `run_agent.sh`:
+One vLLM server per job and model (`serve_model.sh`): plain `vllm serve` from a Python venv,
+outside any container, on a free TCP port of the node (127.0.0.1 only), with the flags and GPU
+count from `configs/models.json`. A small bridge (`agent/uds_proxy.py --to-tcp`) answers on a
+socket file on the node's local `/tmp` and passes every request to that port: the sealed agent
+containers mount the socket's folder, which is their only way out. All agents of the job share
+the server; then it is stopped and the next model is loaded. A long-running server can also be
+its own job (`slurm_vllm_serve.sh`), and agent jobs on other nodes bridge to it
+(`connect_model.sh`). Before any model runs, every task image passes the image check
+(`check_task_image.sh`; `run_benchmark.sh` stops otherwise). For each task, `run_agent.sh`:
 
 1. builds a fresh workspace from `repo.bundle`: no remote, a single commit
    (`RB_HISTORY=base` keeps the history up to base instead);

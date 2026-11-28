@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Download the four models in configs/models.json to shared storage (network node).
-#   MODELS_ROOT=/shared/models scripts/download_models.sh [model-name ...]
+# Download models from configs/models.json to shared storage (network node), once for the group.
+#   MODELS_ROOT=/shared/models scripts/download_models.sh [model-name ...]   (default: round 1)
+# Optional: vLLM can also load a model straight from the Hugging Face cache (serve_model.sh
+# uses $MODELS_ROOT/<name> when it is here, else the model's Hugging Face id).
 # Needs: pip install -U "huggingface_hub[cli]"; HF_TOKEN set if a model is gated.
 set -euo pipefail
 MODELS_ROOT=${MODELS_ROOT:?set MODELS_ROOT to the shared weights folder}
@@ -9,7 +11,7 @@ python3 -I - "$HERE/configs/models.json" "$@" <<'EOF' |
 import json, sys
 want = set(sys.argv[2:])
 for m in json.load(open(sys.argv[1]))["models"]:
-    if not want or m["name"] in want:
+    if m["name"] in want or (not want and m.get("round", 1) == 1):
         print(m["name"], m["hf_repo"])
 EOF
 while read -r NAME REPO; do

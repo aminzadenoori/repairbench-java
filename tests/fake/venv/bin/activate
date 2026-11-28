@@ -1,0 +1,3 @@
+# Stand-in for a Python venv with vLLM (tests only): puts the fake `vllm` on the PATH.
+VIRTUAL_ENV=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+export VIRTUAL_ENV PATH="$VIRTUAL_ENV/bin:$PATH"

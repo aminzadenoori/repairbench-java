@@ -26,7 +26,8 @@ class H(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):                     # readiness check, as vLLM's /v1/models
-        self._send({"object": "list", "data": [{"id": "fake-model", "object": "model"}]})
+        name = os.environ.get("FAKE_MODEL_NAME", "fake-model")
+        self._send({"object": "list", "data": [{"id": name, "object": "model"}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

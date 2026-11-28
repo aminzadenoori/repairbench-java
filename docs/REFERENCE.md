@@ -18,7 +18,14 @@
 | `scripts/validate_task.sh <task> IMAGES CACHE [reps]` | 1 | ORACLE/BASE validation of one task |
 | `scripts/warm_dependencies.sh <task> CACHE IMAGES [jdk]` | 1 | built runtime: download one task's dependencies |
 | `scripts/download_models.sh [name ...]` | 2 | Hugging Face weights to `MODELS_ROOT` |
-| `scripts/serve_model.sh <name> <socket> [tp] [instance]` | 2 | sealed vLLM server for one model, on a socket file |
+| `scripts/serve_model.sh <name> [socket] [tp]` | 2 | `vllm serve` from the venv (no container) on a free port of this node, plus the bridge to a socket file for the sealed agents |
+| `scripts/connect_model.sh <url> [socket]` | 2 | bridge to a vLLM server that already runs (e.g. on another node) |
+| `scripts/slurm_vllm_serve.sh` | 2 | a long-running vLLM server for one model as its own Slurm job; address in `logs/vllm-<model>-<job>.url` |
+| `scripts/models.py list [round] \| get <model> <field> \| args <model>` | — | reads `configs/models.json` |
+| `scripts/check_task_image.sh out IMAGES CACHE <id>` | 0 | image check of one task: present, checksum, caches, workspace, starts sealed, no internet, Java, build tool |
+| `scripts/slurm_check_images.sh` | 0 | the image check of all tasks as a Slurm array |
+| `scripts/summarize_image_check.py out [--allow-failures]` | 0 | `out/image_check/summary.json`, `out/images_ok.txt`; exit 1 unless all images work |
+| `scripts/run_benchmark.sh [--dry-run]` | 0–3 | image check → gold check → models of a round, as dependent Slurm jobs |
 | `scripts/run_agent.sh <task> <model> <socket> IMAGES CACHE runs` | 2 | one model on one task, with leak self-test; agent inside the sealed container (`RB_AGENT_WHERE=host` to run it outside) |
 | `scripts/leak_selftest.sh out.json history hidden -- <exec>` | 2 | the sandbox checks, on their own |
 | `scripts/evaluate_candidate.sh <task> <run_dir> IMAGES CACHE` | 3 | score one `candidate.patch` |
@@ -44,7 +51,8 @@ Each one is kept if already set. For a first try everything stays inside the rep
 | `IMAGES` | `$RB_SHARED/images` or `$RB_WORK/images` | `.sif` images (`tasks/<id>.sif` for the frozen runtime) |
 | `CACHE` | `$RB_SHARED/cache` or `$RB_WORK/cache` | Maven/Gradle caches |
 | `MODELS_ROOT` | `$RB_SHARED/models` or `$RB_WORK/models` | model weights |
-| `VLLM_SIF` | `$IMAGES/vllm.sif` | vLLM image |
+| `RB_VLLM_VENV` | `$HOME/LLM/.venv` | venv with vLLM (vLLM runs outside containers) |
+| `RB_CUDA_MODULE` | `/cm/shared/modulefiles/cuda13.0/toolkit/13.0.2` | module loaded before `vllm serve`; `""` = none |
 | `APPTAINER_CACHEDIR` | `$RB_WORK/apptainer-cache` | Apptainer's download cache |
 | `APPTAINER_TMPDIR` | `/tmp/$USER-rb-apptainer-tmp` | where images are unpacked while pulling; must be a local disk (10–20 GB free) |
 | `OUT` | `<repo>/out` | task folders, gold-check results |
@@ -79,7 +87,7 @@ Set per task in `manifest.json` and `metadata.json`:
 
 Every instance and every run uses its own folders, so jobs can share `out/`, `runs/` and the
 image folder. Names that could clash carry a unique `<user>_<timestamp>_<random>` id
-(`scripts/new_id.sh`): the vLLM socket folder `/tmp/$USER-rb/<id>/`, its instance `rbvllm_<id>`
+(`scripts/new_id.sh`): the vLLM socket folder `/tmp/$USER-rb/<id>/` (vLLM itself takes a free port)
 and logs, and the experiment folder when `RB_EXPERIMENT` is not set. Two experiments only share
 results if they are given the same `RB_EXPERIMENT`, and then their settings must match.
 
@@ -100,7 +108,9 @@ split -n l/8 out/validated_tasks.txt part_
   them add more;
 - bundles: small for gson and the Jackson repos, hundreds of MB per task for trino, dubbo and
   rocketmq;
-- model weights: hundreds of GB for the four models (qwen3-coder-next alone about 160 GB).
+- model weights: hundreds of GB (DeepSeek-V4-Flash about 290 GB in FP8, Qwen3-Coder-Next-FP8 about
+  80 GB, Gemma-4-31B about 62 GB). vLLM keeps them in the Hugging Face cache, or uses
+  `$MODELS_ROOT/<name>` if `scripts/download_models.sh` put them there.
 
 On the Foundry, keep these once for the whole group in `/hpc/home/scratch` (see `RB_SHARED`):
 the lab folders `/hpc/home/<lab>` have a 15 TB soft / 20 TB hard limit, the shared scratch area

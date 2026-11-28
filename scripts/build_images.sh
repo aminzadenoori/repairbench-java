@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build every image the tasks need and record their SHA256 (network node).
 #   scripts/build_images.sh <images_dir> [out_dir]
-# Builds java-ubuntu22.04-jdk{8,11,17,21}.sif and vllm.sif. With out_dir, also writes the
+# Builds java-ubuntu22.04-jdk{8,11,17,21}.sif (vLLM needs no image: it runs from a venv). With out_dir, also writes the
 # hashes into out_dir/configs/*.json ("expected_image_sha256").
-# Override the list with JDKS="8 11"; skip vLLM with SKIP_VLLM=1.
+# Override the list with JDKS="8 11".
 set -euo pipefail
 IMAGES=${1:?usage: build_images.sh <images_dir> [out_dir]}
 OUT=${2:-}
@@ -18,11 +18,6 @@ for J in $JDKS; do
   "${BUILD[@]}" --build-arg "JDK=$J" "$IMG" "$HERE/environments/java.def"
   sha256sum "$IMG" | cut -d' ' -f1 > "$IMG.sha256"
 done
-if [[ -z ${SKIP_VLLM:-} ]]; then
-  echo "== building $IMAGES/vllm.sif"
-  "${BUILD[@]}" --build-arg "VLLM_VERSION=${VLLM_VERSION:-v0.11.0}" "$IMAGES/vllm.sif" "$HERE/environments/vllm.def"
-  sha256sum "$IMAGES/vllm.sif" | cut -d' ' -f1 > "$IMAGES/vllm.sif.sha256"
-fi
 
 if [[ -n $OUT ]]; then
   python3 -I - "$OUT/configs" "$IMAGES" <<'EOF'

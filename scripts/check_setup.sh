@@ -190,7 +190,15 @@ section "4. Models and GPU (only on the node that serves the model)"
 if have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then ok "GPU: $(nvidia-smi -L | head -1 | cut -c1-70) ($(nvidia-smi -L | wc -l) total)"; need gpu ok
 else warn "no GPU visible on this node" "fine on a login node; Stage 2 must run where nvidia-smi works"; need gpu no; fi
 if have hf || have huggingface-cli; then ok "Hugging Face CLI installed"; else warn "Hugging Face CLI missing" "pip install -U 'huggingface_hub[cli]'  (only for scripts/download_models.sh)"; need models no; fi
-[[ -s $VLLM_SIF ]] && ok "vLLM image at $VLLM_SIF" || warn "no vLLM image yet" "apptainer build --fakeroot --build-arg VLLM_VERSION=v0.11.0 \"\$VLLM_SIF\" environments/vllm.def"
+if [[ -x $RB_VLLM_VENV/bin/python && -x $RB_VLLM_VENV/bin/vllm ]]; then
+  VV=$("$RB_VLLM_VENV/bin/python" -c 'import importlib.metadata as m; print(m.version("vllm"))' 2>/dev/null || echo "?")
+  NEED=$(for m in $(scripts/models.py list 1); do scripts/models.py get "$m" min_vllm; done | sort -V | tail -1)
+  if [[ -n $NEED && $VV != "?" && $(printf '%s\n%s\n' "$NEED" "$VV" | sort -V | head -1) != "$NEED" ]]; then
+    warn "vLLM $VV in $RB_VLLM_VENV is older than $NEED, which the round 1 models need" "source $RB_VLLM_VENV/bin/activate && pip install -U 'vllm>=$NEED'"
+  else ok "vLLM $VV in $RB_VLLM_VENV (runs outside containers)"; fi
+else
+  warn "no vLLM venv at $RB_VLLM_VENV" "python3 -m venv $RB_VLLM_VENV && $RB_VLLM_VENV/bin/pip install vllm  (or set RB_VLLM_VENV)"
+fi
 N=$(find "$MODELS_ROOT" -maxdepth 2 -name config.json 2>/dev/null | wc -l)
 (( N > 0 )) && ok "$N model(s) downloaded in $MODELS_ROOT" || warn "no models downloaded yet" "scripts/download_models.sh"
 have sbatch && ok "Slurm available (sbatch) for cluster jobs" || warn "no sbatch: run jobs directly"

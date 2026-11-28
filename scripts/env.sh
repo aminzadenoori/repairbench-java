@@ -50,7 +50,7 @@ _rb_dir APPTAINER_CACHEDIR "$RB_WORK/apptainer-cache"
 _rb_dir APPTAINER_TMPDIR "${TMPDIR:-/tmp}/${USER:-rb}-rb-apptainer-tmp"
 _rb_dir OUT "$RB_REPO/out"                         # task folders
 _rb_dir RUNS "$_RB_RUNS"                           # experiments: agent runs and results
-export VLLM_SIF=${VLLM_SIF:-$IMAGES/vllm.sif}
+export RB_VLLM_VENV=${RB_VLLM_VENV:-$HOME/LLM/.venv}   # vLLM runs from this venv, outside any container
 unset -f _rb_dir
 unset _RB_BIG _RB_RUNS
 if [[ -n ${RB_SHARED:-} ]]; then

@@ -45,8 +45,8 @@ MSG=$(as $U2 "source scripts/env.sh >/dev/null && RB_EXPERIMENT=exp1 scripts/run
 [[ $MSG == *"already belongs to $U1"* ]] && pass "$U2 reusing $U1's experiment name: clear message" || die "run_experiment: $MSG"
 
 echo "model weights: downloaded once"
-as $U1 "source scripts/env.sh >/dev/null && mkdir -p \$MODELS_ROOT/qwen3-coder-next && echo w > \$MODELS_ROOT/qwen3-coder-next/config.json && echo h > \$MODELS_ROOT/qwen3-coder-next.sha256"
-MSG=$(as $U2 "source scripts/env.sh >/dev/null && scripts/download_models.sh qwen3-coder-next" 2>&1)
+as $U1 "source scripts/env.sh >/dev/null && mkdir -p \$MODELS_ROOT/qwen3-coder-next-fp8 && echo w > \$MODELS_ROOT/qwen3-coder-next-fp8/config.json && echo h > \$MODELS_ROOT/qwen3-coder-next-fp8.sha256"
+MSG=$(as $U2 "source scripts/env.sh >/dev/null && scripts/download_models.sh qwen3-coder-next-fp8" 2>&1)
 [[ $MSG == *"already downloaded by $U1; skipping"* ]] && pass "$U2 skips the model $U1 downloaded" || die "download: $MSG"
 
 echo "images: shared, not deletable by others"

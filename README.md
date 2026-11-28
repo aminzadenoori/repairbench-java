@@ -28,8 +28,21 @@ Stage 3  Evaluation    network OFF   candidate patch + hidden tests -> resolved 
 | everything | Linux x86_64, bash, git, Python ≥ 3.9 (standard library only) |
 | containers | Apptainer ≥ 1.2 (≥ 1.1 if you only use the frozen images) |
 | Stage 1 | network to GitHub, `ghcr.io` and Docker Hub (images are pulled by Apptainer) |
-| Stage 2 | GPU node; `huggingface_hub` CLI and network to Hugging Face once, for the weights |
-| disk | a few GB per task for a first try; several hundred GB for all 250 tasks + 4 models |
+| Stage 2 | GPU node; vLLM in a Python venv (default `~/LLM/.venv`, see below); network to Hugging Face once, for the weights |
+| disk | a few GB per task for a first try; several hundred GB for all 250 tasks + the models |
+
+**vLLM runs as a plain server, outside any container**, from a venv, like a hand-written
+vLLM job (`module load <cuda>; source .venv/bin/activate; vllm serve <model> ...`). Set it up
+once; the round 1 models need vLLM ≥ 0.20.0 (DeepSeek-V4-Flash):
+
+```bash
+python3 -m venv ~/LLM/.venv && ~/LLM/.venv/bin/pip install -U "vllm>=0.20.0"
+# elsewhere: export RB_VLLM_VENV=/path/to/venv ; CUDA module: RB_CUDA_MODULE (default:
+# /cm/shared/modulefiles/cuda13.0/toolkit/13.0.2, "" = none)
+```
+
+Only the agents and the tests run in Apptainer containers, and those have no network:
+they reach vLLM through a socket file that a small bridge connects to vLLM's port.
 
 `scripts/check_setup.sh` checks all of this for you (next section).
 
@@ -96,25 +109,21 @@ scripts/prepare_all.sh "$OUT" google/gson
 scripts/run_gold.sh "$OUT" "$IMAGES" "$CACHE" google__gson-2337
 cat "$OUT/eval_logs/google__gson-2337_result.json"        # want "resolved": true
 
-# 3. the model, once: weights + vLLM image, then start the server (GPU node)
-pip install -U "huggingface_hub[cli]"
-scripts/download_models.sh qwen3-coder-next
-apptainer build --fakeroot --build-arg VLLM_VERSION=v0.11.0 "$VLLM_SIF" environments/vllm.def
-# Model on several GPUs (qwen3-coder-next: 2)? Check once in a 2-GPU srun:
-#   scripts/check_multi_gpu.sh qwen3-coder-next 2     # PASSED = every GPU holds its part
-# vLLM has no network: it answers on a socket file. A unique name per server
-# (<user>_<timestamp>_<random>) keeps your sessions and other people's apart.
+# 3. the model: start vLLM (GPU node with the model's GPUs, e.g. 2 for qwen3-coder-next-fp8)
+# vLLM itself listens on a free port of this node; the bridge also answers on a socket file
+# with a unique name (<user>_<timestamp>_<random>), which the sealed agents use.
 SOCK=/tmp/$USER-rb/$(scripts/new_id.sh)/vllm.sock
-scripts/serve_model.sh qwen3-coder-next "$SOCK" &           # instance rbvllm_<same id>
+scripts/serve_model.sh qwen3-coder-next-fp8 "$SOCK" &      # weights from the HF cache, or $MODELS_ROOT
 until curl -sf --unix-socket "$SOCK" http://localhost/v1/models >/dev/null; do sleep 10; done
+# several GPUs? check once: scripts/check_multi_gpu.sh qwen3-coder-next-fp8 2
 
 # 4. agent + evaluation on that task (the agent runs inside the sealed task container and
 #    reaches the socket through its own forwarder at 127.0.0.1:8000)
 echo google__gson-2337 > one.txt
 export RB_EXPERIMENT=try-gson                # results go to runs/try-gson/<model>/<task>/
-RB_RUNTIME=frozen scripts/run_experiment.sh qwen3-coder-next "$SOCK" \
+RB_RUNTIME=frozen scripts/run_experiment.sh qwen3-coder-next-fp8 "$SOCK" \
     one.txt "$OUT" "$IMAGES" "$CACHE" "$RUNS"
-cat "$RUNS/try-gson/qwen3-coder-next/google__gson-2337/result.json"   # "outcome": "resolved" or not
+cat "$RUNS/try-gson/qwen3-coder-next-fp8/google__gson-2337/result.json"   # "outcome": "resolved" or not
 ```
 
 ## Run everything
@@ -122,19 +131,31 @@ cat "$RUNS/try-gson/qwen3-coder-next/google__gson-2337/result.json"   # "outcome
 ```bash
 source scripts/env.sh
 
-# Stage 1: all 250 tasks
-scripts/prepare_all.sh "$OUT"
-./command_run_gold.sh                                     # gold check, one line per instance
-python3 scripts/score_gold.py "$OUT"                      # -> out/validated_tasks.txt
+scripts/prepare_all.sh "$OUT"                             # the 250 task folders
 
-# Stages 2 + 3: each of the four models, as one experiment
-scripts/download_models.sh                                # all four, once
-export RB_EXPERIMENT=main-history-none                    # one name for all four models
-# on the cluster: one job per model, same experiment name (GPUs: see configs/models.json)
-#   sbatch --export=ALL,MODEL=qwen3-coder-next --gres=gpu:h200:2 scripts/slurm_run_model.sh
-#   sbatch --export=ALL,MODEL=gpt-oss-120b     --gres=gpu:h200:1 scripts/slurm_run_model.sh  ...
-# or by hand on one GPU node, one round per model:
-for M in qwen3-coder-next gpt-oss-120b devstral-small glm-4.7-flash; do
+# On the cluster, ONE command does it all, in a safe order (Slurm jobs that wait for each other):
+#   1. image check of every task: pulled, matches its checksum, starts sealed, no internet,
+#      Java and the build tool work  (scripts/check_task_image.sh, out/image_check/)
+#   2. STOP unless every image works  (RB_ALLOW_IMAGE_FAILURES=1: go on with the good ones)
+#   3. gold check of every task, 4. its score -> out/validated_tasks.txt
+#   5. one job per round 1 model (configs/models.json), all in one experiment
+export RB_EXPERIMENT=replicate-round1                     # optional: name the experiment
+scripts/run_benchmark.sh --dry-run                        # see the jobs first
+scripts/run_benchmark.sh                                  # submit
+python3 scripts/summarize_image_check.py "$OUT"           # image check results, any time
+# later models (round 2): ROUND=2 scripts/run_benchmark.sh ; one model: MODELS=gemma-4-31b-it ...
+
+# The same by hand:
+#   sbatch scripts/slurm_check_images.sh;  python3 scripts/summarize_image_check.py "$OUT"
+#   ./command_run_gold.sh;  python3 scripts/score_gold.py "$OUT"     # -> out/validated_tasks.txt
+#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8 --gres=gpu:h200:2 scripts/slurm_run_model.sh
+# A long-running vLLM server as its own job, used by agent jobs on any node:
+#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8 --gres=gpu:h200:2 scripts/slurm_vllm_serve.sh
+#   sbatch --export=ALL,MODEL=qwen3-coder-next-fp8,VLLM_URL=$(cat logs/vllm-qwen3-coder-next-fp8-<job>.url) \
+#          --gres=none scripts/slurm_run_model.sh
+# or on one GPU node, one round per model:
+export RB_EXPERIMENT=main-history-none
+for M in $(scripts/models.py list 1); do
   SOCK=/tmp/$USER-rb/$(scripts/new_id.sh)/vllm.sock
   scripts/serve_model.sh "$M" "$SOCK" & VLLM=$!
   until curl -sf --unix-socket "$SOCK" http://localhost/v1/models >/dev/null; do sleep 10; done

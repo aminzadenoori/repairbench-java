@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
+if "-v" in args or "--version" in args:
+    print("Apache Maven 3.9.99 (fake)"); sys.exit(0)
 if any(a.startswith("dependency:get") for a in args):
     print("[ERROR] Could not transfer artifact (offline)"); sys.exit(1)
 sel = next((a.split("=", 1)[1] for a in args if a.startswith("-Dtest=")), None)
