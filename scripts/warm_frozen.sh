@@ -31,12 +31,14 @@ TEST_CMD=$(task_test_command "$TASK" "$W") || die "$ID: no test command"
 TEST_CMD=${TEST_CMD//mvn -o /mvn }; TEST_CMD=${TEST_CMD// --offline/}
 
 # The same environment as the offline runs, except: network on, Maven/Gradle not offline.
+# RB_OFFLINE_ENV holds pairs: --env KEY=VALUE
 ENV=()
-for e in "${RB_OFFLINE_ENV[@]}"; do
-  case $e in
-    MAVEN_ARGS=*) ENV+=("MAVEN_ARGS=-B -Dmaven.repo.local=/work/m2") ;;
+for (( i = 0; i < ${#RB_OFFLINE_ENV[@]}; i += 2 )); do
+  kv=${RB_OFFLINE_ENV[i+1]}
+  case $kv in
+    MAVEN_ARGS=*) ENV+=(--env "MAVEN_ARGS=-B -Dmaven.repo.local=/work/m2") ;;
     REPAIRBENCH_OFFLINE=*) ;;
-    *) ENV+=("$e") ;;
+    *) ENV+=("${RB_OFFLINE_ENV[i]}" "$kv") ;;
   esac
 done
 ONLINE=(apptainer exec --containall --no-home "${RB_BINDS[@]}" --pwd /work/repo "${ENV[@]}" "$IMG" bash -lc)
@@ -63,7 +65,7 @@ if [[ -d $W/gradle-home/caches ]]; then
   rm -rf "$C/gradle/caches"/*/*.lock 2>/dev/null || true
 fi
 # Mark the task warmed only if nothing is still missing; otherwise the next run tries again.
-MISSING='could not be resolved|Could not resolve|Could not transfer|Could not find artifact|Could not GET|UnknownHost|Unknown host|Network is unreachable|Connection refused|Connect timed out|in offline mode'
+MISSING='could not be resolved|Could not resolve|Could not transfer|Could not find artifact|Could not GET|UnknownHost|Unknown host|Network is unreachable|Connection refused|Connect timed out|in offline mode|^Error for command|FATAL: '
 if grep -qE "$MISSING" "$LOG"; then
   echo "$ID: NOT warmed: downloads failed ($NEW new Maven files). First errors in $LOG:"
   grep -m4 -E "$MISSING" "$LOG" | cut -c1-220 | sed 's/^/    /'
