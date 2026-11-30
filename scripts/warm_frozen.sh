@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Stage 1 (network ON) for a frozen image: download everything the task's tests need into its
+# cache, so the later runs (gold check, agent, evaluation), which are all OFFLINE, find it.
+#   [RB_RUNTIME=frozen] scripts/warm_frozen.sh <task_dir> <images_dir> <cache_dir>
+#
+# The published images hold the dependencies needed to compile, but not what is fetched only
+# when tests first run: the Surefire/JUnit providers, Maven extensions from .mvn/extensions.xml
+# (e.g. takari-local-repository), snapshot parent POMs, Gradle test dependencies. This runs the
+# task's own test command once in its own image, WITH network, with gold.patch and test.patch
+# applied, into a copy of its cache, then copies anything new back into
+# <cache>/tasks/<instance_id>/{m2,gradle}. Test failures here are expected and ignored.
+# Done once per task (<cache>/tasks/<id>/.warm); RB_REWARM=1 does it again.
+set -uo pipefail
+export RB_RUNTIME=frozen
+. "$(dirname "$0")/lib.sh"
+TASK=$(cd "${1:?task_dir}" && pwd); IMAGES=${2:?images_dir}; CACHE=${3:?cache_dir}
+C=$(task_cache "$TASK" "$CACHE")
+ID=$(task_id "$TASK")
+[[ ${RB_REWARM:-0} == 1 || ! -f $C/.warm ]] || { echo "$ID: warmed before"; exit 0; }
+IMG=$(image_for "$IMAGES" frozen "$TASK")
+[[ -s $IMG ]] || die "missing image $IMG (pull it first)"
+TOOL=$(meta "$TASK" 'd["environment"]["build_tool"]')
+
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+make_workspace "$TASK" "$W" base || die "$ID: workspace"
+apply_patch "$W" "$TASK/gold.patch"
+apply_patch "$W" "$TASK/test.patch"
+rb_setup "$TASK" "$W" "$CACHE"                 # copies the image's caches into $W/m2, $W/gradle-home
+rm -f "$W/gradle-home/init.d/repairbench-offline.gradle"
+TEST_CMD=$(task_test_command "$TASK" "$W") || die "$ID: no test command"
+TEST_CMD=${TEST_CMD//mvn -o /mvn }; TEST_CMD=${TEST_CMD// --offline/}
+
+# The same environment as the offline runs, except: network on, Maven/Gradle not offline.
+ENV=()
+for e in "${RB_OFFLINE_ENV[@]}"; do
+  case $e in
+    MAVEN_ARGS=*) ENV+=("MAVEN_ARGS=-B -Dmaven.repo.local=/work/m2") ;;
+    REPAIRBENCH_OFFLINE=*) ;;
+    *) ENV+=("$e") ;;
+  esac
+done
+ONLINE=(apptainer exec --containall --no-home "${RB_BINDS[@]}" --pwd /work/repo "${ENV[@]}" "$IMG" bash -lc)
+LOG=$C/warm.log
+case $TOOL in
+  maven)
+    "${ONLINE[@]}" "$TEST_CMD -Dmaven.test.failure.ignore=true" >"$LOG" 2>&1 || true ;;
+  gradle)
+    G=gradle; [[ -x $W/repo/gradlew ]] && G=./gradlew
+    "${ONLINE[@]}" "$G --version; $TEST_CMD --continue" >"$LOG" 2>&1 || true ;;
+  *) die "$ID: unknown build tool $TOOL" ;;
+esac
+
+# keep what was downloaded (new files only; the image's own files stay as they were)
+NEW=0
+if [[ -d $W/m2 ]]; then
+  mkdir -p "$C/m2"; B=$(find "$C/m2" -type f | wc -l)
+  cp -rn "$W/m2/." "$C/m2/" 2>/dev/null || true
+  NEW=$(( $(find "$C/m2" -type f | wc -l) - B ))
+fi
+if [[ -d $W/gradle-home/caches ]]; then
+  mkdir -p "$C/gradle"
+  cp -rn "$W/gradle-home/caches" "$W/gradle-home/wrapper" "$C/gradle/" 2>/dev/null || true
+  rm -rf "$C/gradle/caches"/*/*.lock 2>/dev/null || true
+fi
+touch "$C/.warm"
+echo "$ID: warmed with network ($NEW new Maven files; log $LOG)"
+grep -m3 -E "could not be resolved|Could not resolve|Could not find artifact" "$LOG" | cut -c1-200 | sed 's/^/  still missing: /'
+exit 0

@@ -5,12 +5,15 @@
 #
 #   scripts/run_gold.sh <out_dir> <images_dir> <cache_dir> <instance_id>
 #
-# 1. pull the instance's frozen image as .sif (SWE-PolyBench GHCR / Multi-SWE-bench), extract caches
+# 1. pull the instance's frozen image as .sif (SWE-PolyBench GHCR / Multi-SWE-bench), extract caches,
+#    then warm them WITH network (scripts/warm_frozen.sh): run the tests once so Maven/Gradle
+#    download the test-time pieces the image lacks; everything after this is offline
 # 2. validate offline: ORACLE (base + gold + tests) and BASE (base + tests), RB_REPETITIONS times
 # 3. write eval_logs/<instance_id>_result.json  ({"resolved": true/false, ...}, like TDD-Bench)
 # 4. with RB_DELETE_IMAGE=1, delete the image and its caches afterwards (like --delete-image);
 #    keep them if you will run Stage 2/3 on this instance soon (otherwise they are re-pulled)
-# Skips instances that already have a result (like --skip-existing).
+# Skips instances that already have a result (like --skip-existing); RB_REDO_FAILED=1 checks
+# the ones that did not pass again.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 export RB_RUNTIME=${RB_RUNTIME:-frozen}
@@ -18,7 +21,14 @@ export RB_RUNTIME=${RB_RUNTIME:-frozen}
 OUT=$(cd "${1:?out_dir}" && pwd); IMAGES=${2:?images_dir}; CACHE=${3:?cache_dir}; ID=${4:?instance_id}
 mkdir -p "$IMAGES" "$CACHE" "$OUT/eval_logs"
 RES="$OUT/eval_logs/${ID}_result.json"
-[[ -f $RES ]] && { echo "exists: $RES"; exit 0; }
+if [[ -f $RES ]]; then
+  # RB_REDO_FAILED=1: check again the instances whose earlier check did not pass
+  if [[ ${RB_REDO_FAILED:-0} == 1 ]] && ! python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); r=r[0] if isinstance(r,list) else r; sys.exit(0 if r["resolved"] else 1)' "$RES"; then
+    echo "again (failed before): $ID"; rm -f "$RES"
+  else
+    echo "exists: $RES"; exit 0
+  fi
+fi
 
 TD=$(python3 -I -c '
 import json, sys
@@ -32,6 +42,8 @@ if [[ $RB_RUNTIME == frozen ]]; then
   # No image means no gold check: write no result, so the next run tries again.
   "$HERE/pull_task_images.sh" "$OUT" "$IMAGES" "$CACHE" "$ID" ||
     die "no image for $ID; nothing recorded. Fix the pull (see the log above) and run again."
+  # Stage 1 may use the network: fetch what the tests need (only the agent's runs are offline)
+  "$HERE/warm_frozen.sh" "$T" "$IMAGES" "$CACHE"
 else
   "$HERE/warm_dependencies.sh" "$T" "$CACHE" "$IMAGES"
 fi
