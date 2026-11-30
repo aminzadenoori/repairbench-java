@@ -78,7 +78,13 @@ for g, a, v in sorted(found):
     par = re.search(r"<parent>.*?</parent>", pom, re.S)
     start = par.end() if par else 0
     m = re.compile(rf"<version>\s*{re.escape(v)}\s*</version>").search(pom, start)
-    pom2 = pom[:m.start()] + f"<version>{v}-SNAPSHOT</version>" + pom[m.end():] if m else pom
+    if m:
+        pom2 = pom[:m.start()] + f"<version>{v}-SNAPSHOT</version>" + pom[m.end():]
+    elif par:   # the version is inherited from the parent: state it explicitly
+        pom2 = pom[:par.end()] + f"\n  <version>{v}-SNAPSHOT</version>" + pom[par.end():]
+    else:
+        am = re.search(rf"<artifactId>\s*{re.escape(a)}\s*</artifactId>", pom)
+        pom2 = pom[:am.end()] + f"\n  <version>{v}-SNAPSHOT</version>" + pom[am.end():] if am else pom
     if pom2 == pom:
         print(f"  could not set the version in {a}-{v}.pom; skipped"); continue
     d = os.path.join(m2, *g.split("."), a, f"{v}-SNAPSHOT")
