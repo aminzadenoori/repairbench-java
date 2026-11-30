@@ -117,7 +117,7 @@ if [[ -d $W/gradle-home/caches ]]; then
   rm -rf "$C/gradle/caches"/*/*.lock 2>/dev/null || true
 fi
 # Mark the task warmed only if nothing is still missing; otherwise the next run tries again.
-MISSING='could not be resolved|Could not resolve|Could not transfer|Could not find artifact|Could not GET|UnknownHost|Unknown host|Network is unreachable|Connection refused|Connect timed out|in offline mode|^Error for command|FATAL: '
+MISSING='Non-resolvable parent POM|Failure to find|could not be resolved|Could not resolve|Could not transfer|Could not find artifact|Could not GET|UnknownHost|Unknown host|Network is unreachable|Connection refused|Connect timed out|in offline mode|^Error for command|FATAL: '
 if grep -qE "$MISSING" "$LOG"; then
   echo "$ID: NOT warmed: downloads failed ($NEW new Maven files). First errors in $LOG:"
   grep -m4 -E "$MISSING" "$LOG" | cut -c1-220 | sed 's/^/    /'
