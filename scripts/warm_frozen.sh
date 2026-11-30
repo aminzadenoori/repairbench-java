@@ -73,8 +73,12 @@ for g, a, v in sorted(found):
         pom = urllib.request.urlopen(url, timeout=60).read().decode("utf-8")
     except Exception as e:
         print(f"  no released {g}:{a}:{v} to stand in for the snapshot ({type(e).__name__})"); continue
-    pom2 = re.sub(rf"(<artifactId>\s*{re.escape(a)}\s*</artifactId>\s*<version>\s*){re.escape(v)}(\s*</version>)",
-                  rf"\g<1>{v}-SNAPSHOT\g<2>", pom, count=1)
+    # the project's own <version>: the first <version>V</version> after the <parent> block
+    # (whatever the order of the other elements)
+    par = re.search(r"<parent>.*?</parent>", pom, re.S)
+    start = par.end() if par else 0
+    m = re.compile(rf"<version>\s*{re.escape(v)}\s*</version>").search(pom, start)
+    pom2 = pom[:m.start()] + f"<version>{v}-SNAPSHOT</version>" + pom[m.end():] if m else pom
     if pom2 == pom:
         print(f"  could not set the version in {a}-{v}.pom; skipped"); continue
     d = os.path.join(m2, *g.split("."), a, f"{v}-SNAPSHOT")
