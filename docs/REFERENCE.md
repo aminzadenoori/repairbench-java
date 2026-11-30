@@ -108,8 +108,9 @@ split -n l/8 out/validated_tasks.txt part_
   them add more;
 - bundles: small for gson and the Jackson repos, hundreds of MB per task for trino, dubbo and
   rocketmq;
-- model weights: hundreds of GB (round 1: DeepSeek-V4-Flash about 290 GB in FP8, Qwen3-Coder-Next-FP8
-  about 80 GB, Gemma-4-31B about 62 GB).
+- model weights: hundreds of GB (round 1: DeepSeek-V4-Flash about 146-167 GB, FP4 experts + FP8;
+  Qwen3-Coder-Next-FP8 about 80 GB; Gemma-4-31B about 62 GB). Every round 1 model runs on at most
+  2 H200s.
 
 On the Foundry, keep these once for the whole group in `/hpc/home/scratch` (see `RB_SHARED`):
 the lab folders `/hpc/home/<lab>` have a 15 TB soft / 20 TB hard limit, the shared scratch area
