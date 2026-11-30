@@ -27,6 +27,14 @@ apply_patch "$W" "$TASK/gold.patch"
 apply_patch "$W" "$TASK/test.patch"
 rb_setup "$TASK" "$W" "$CACHE"                 # copies the image's caches into $W/m2, $W/gradle-home
 rm -f "$W/gradle-home/init.d/repairbench-offline.gradle"
+# Gradle: also print every project of the build with its folder, so the test command can use
+# the real Gradle project names (scripts/lib.sh: task_test_command, <task>/gradle_projects.txt)
+cat > "$W/gradle-home/init.d/repairbench-projects.gradle" <<'EOF'
+gradle.projectsLoaded { g ->
+  def root = g.rootProject.projectDir.toPath()
+  g.rootProject.allprojects { p -> println "RBPROJ ${p.path} ${root.relativize(p.projectDir.toPath())}" }
+}
+EOF
 TEST_CMD=$(task_test_command "$TASK" "$W") || die "$ID: no test command"
 TEST_CMD=${TEST_CMD//mvn -o /mvn }; TEST_CMD=${TEST_CMD// --offline/}
 
@@ -51,6 +59,11 @@ case $TOOL in
     "${ONLINE[@]}" "$G --version; $TEST_CMD --continue" >"$LOG" 2>&1 || true ;;
   *) die "$ID: unknown build tool $TOOL" ;;
 esac
+
+if [[ $TOOL == gradle ]]; then
+  grep -E '^RBPROJ :' "$LOG" | sort -u | sed 's/^RBPROJ //' > "$TASK/gradle_projects.txt"
+  echo "$ID: $(grep -c . "$TASK/gradle_projects.txt") Gradle projects listed ($TASK/gradle_projects.txt)"
+fi
 
 # keep what was downloaded (new files only; the image's own files stay as they were)
 NEW=0

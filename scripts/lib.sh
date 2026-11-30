@@ -161,18 +161,46 @@ task_test_command() {  # <task_dir> <W>
   if [[ $cmd == gradle\ * && -x $2/repo/gradlew ]]; then
     cmd="./gradlew ${cmd#gradle }"
   fi
-  # Gradle project paths: some repositories (e.g. mockito) keep modules in subprojects/<name>
-  # but name the Gradle project ":<name>". The benchmark's command then asks for
-  # ":subprojects:<name>:test", which Gradle cannot find; use ":<name>:test" (same tests).
-  if [[ $cmd == *":subprojects:"* ]]; then
-    local settings name
-    settings=$(cat "$2"/repo/settings.gradle "$2"/repo/settings.gradle.kts 2>/dev/null)
-    while read -r name; do
-      [[ -n $name && -d $2/repo/subprojects/$name ]] || continue
-      if ! grep -q "subprojects:$name" <<<"$settings" && grep -Eq "[\"']:?$name[\"']" <<<"$settings"; then
-        cmd=${cmd//:subprojects:$name:/:$name:}
-      fi
-    done < <(grep -o ':subprojects:[A-Za-z0-9_.-]*:' <<<"$cmd" | sed 's/^:subprojects://; s/:$//' | sort -u)
+  # Gradle project paths: the benchmark's command names projects by folder (":a:b:test" for
+  # a/b), but a build may name them differently (mockito: subprojects/java21 is ":java21").
+  # <task>/gradle_projects.txt (from the warm-up: "<gradle path> <folder>" per project) gives
+  # the real names; a task path whose project Gradle does not know but whose folder matches a
+  # project is rewritten to that project's path. Same tests, right address.
+  if [[ $cmd == gradle\ * || $cmd == ./gradlew\ * ]]; then
+    cmd=$(python3 -I - "$1/gradle_projects.txt" "$2/repo" "$cmd" <<'PY'
+import os, re, sys
+plist, repo, cmd = sys.argv[1:4]
+paths, by_dir = set(), {}
+if os.path.exists(plist):
+    for line in open(plist):
+        parts = line.split()
+        if len(parts) == 2:
+            paths.add(parts[0]); by_dir[parts[1].strip("/")] = parts[0]
+        elif len(parts) == 1:
+            paths.add(parts[0]); by_dir[""] = parts[0]
+else:   # no list yet: fall back to the layout rule (subprojects/<name> named ":<name>")
+    settings = ""
+    for f in ("settings.gradle", "settings.gradle.kts"):
+        try: settings += open(os.path.join(repo, f)).read()
+        except OSError: pass
+def fix(tok):
+    m = re.fullmatch(r"(:[A-Za-z0-9_.\-]+)+(:[A-Za-z0-9_]+)", tok)
+    if not m:
+        return tok
+    proj, task = tok.rsplit(":", 1)
+    folder = proj.lstrip(":").replace(":", "/")
+    if paths:
+        if proj in paths or folder not in by_dir:
+            return tok
+        return f"{by_dir[folder]}:{task}" if by_dir[folder] != ":" else f":{task}"
+    name = folder.split("/")[-1]
+    if (folder.startswith("subprojects/") and os.path.isdir(os.path.join(repo, folder))
+            and f"subprojects:{name}" not in settings and re.search(rf"[\"']:?{re.escape(name)}[\"']", settings)):
+        return f":{name}:{task}"
+    return tok
+print(" ".join(fix(t) for t in cmd.split(" ")))
+PY
+)
   fi
   [[ $cmd == mvn\ * ]] && cmd="$cmd \$RB_MAVEN_REPO"
   echo "$cmd"
