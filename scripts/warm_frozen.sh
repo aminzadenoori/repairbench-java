@@ -53,7 +53,46 @@ ONLINE=(apptainer exec --containall --no-home "${RB_BINDS[@]}" --pwd /work/repo 
 LOG=$C/warm.log
 case $TOOL in
   maven)
-    "${ONLINE[@]}" "$TEST_CMD -Dmaven.test.failure.ignore=true" >"$LOG" 2>&1 || true ;;
+    "${ONLINE[@]}" "$TEST_CMD -Dmaven.test.failure.ignore=true" >"$LOG" 2>&1 || true
+    # A parent POM "-SNAPSHOT" that no longer exists anywhere (Sonatype deletes old snapshots,
+    # e.g. jackson-base:2.16.0-SNAPSHOT): put the RELEASED POM of the same version into the
+    # task's cache under the snapshot's name, then build again. Only the cache changes, never
+    # the repository; every substitution is listed in <task>/substituted_parents.txt.
+    if python3 -I - "$LOG" "$W/m2" "$TASK/substituted_parents.txt" <<'PY'
+import os, re, sys, urllib.request
+log, m2, record = sys.argv[1:4]
+text = open(log, errors="replace").read()
+found = set()
+for line in text.splitlines():
+    if "Non-resolvable parent POM" in line or "Failure to find" in line:
+        found.update(re.findall(r"([\w.\-]+):([\w.\-]+):pom:([0-9][\w.\-]*?)-SNAPSHOT\b", line))
+done = []
+for g, a, v in sorted(found):
+    url = f"https://repo.maven.apache.org/maven2/{g.replace('.', '/')}/{a}/{v}/{a}-{v}.pom"
+    try:
+        pom = urllib.request.urlopen(url, timeout=60).read().decode("utf-8")
+    except Exception as e:
+        print(f"  no released {g}:{a}:{v} to stand in for the snapshot ({type(e).__name__})"); continue
+    pom2 = re.sub(rf"(<artifactId>\s*{re.escape(a)}\s*</artifactId>\s*<version>\s*){re.escape(v)}(\s*</version>)",
+                  rf"\g<1>{v}-SNAPSHOT\g<2>", pom, count=1)
+    if pom2 == pom:
+        print(f"  could not set the version in {a}-{v}.pom; skipped"); continue
+    d = os.path.join(m2, *g.split("."), a, f"{v}-SNAPSHOT")
+    os.makedirs(d, exist_ok=True)
+    for f in os.listdir(d):
+        if f.endswith(".lastUpdated") or f == "resolver-status.properties":
+            os.remove(os.path.join(d, f))
+    open(os.path.join(d, f"{a}-{v}-SNAPSHOT.pom"), "w").write(pom2)
+    done.append(f"{g}:{a}:{v}-SNAPSHOT  <-  released {g}:{a}:{v}  ({url})")
+if done:
+    with open(record, "a") as f:
+        f.write("".join(x + "\n" for x in done))
+    for x in done: print("  substituted parent POM " + x)
+sys.exit(0 if done else 1)
+PY
+    then
+      "${ONLINE[@]}" "$TEST_CMD -Dmaven.test.failure.ignore=true" >"$LOG" 2>&1 || true
+    fi ;;
   gradle)
     G=gradle; [[ -x $W/repo/gradlew ]] && G=./gradlew
     "${ONLINE[@]}" "$G --version; $TEST_CMD --continue" >"$LOG" 2>&1 || true ;;
