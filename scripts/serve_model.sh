@@ -52,6 +52,7 @@ MULTI_GPU_ENV=(--env VLLM_HOST_IP=127.0.0.1 --env GLOO_SOCKET_IFNAME=lo --env NC
 apptainer instance start --nv --net --network none --containall --home "$STATE/home" "${GPU_ENV[@]}" \
   --bind "$MODELS_ROOT:/models:ro" --bind "$SOCKDIR:/sock" --bind "$STATE:/state" \
   --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --env VLLM_NO_USAGE_STATS=1 --env DO_NOT_TRACK=1 \
+  --env PYTHONUNBUFFERED=1 \
   --env XDG_CACHE_HOME=/state/cache --env HF_HOME=/state/hf \
   "${MULTI_GPU_ENV[@]}" "$VLLM_SIF" "$INST" >/dev/null
 trap 'apptainer instance stop "$INST" >/dev/null 2>&1 || true' EXIT
