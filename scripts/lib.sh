@@ -161,6 +161,19 @@ task_test_command() {  # <task_dir> <W>
   if [[ $cmd == gradle\ * && -x $2/repo/gradlew ]]; then
     cmd="./gradlew ${cmd#gradle }"
   fi
+  # Gradle project paths: some repositories (e.g. mockito) keep modules in subprojects/<name>
+  # but name the Gradle project ":<name>". The benchmark's command then asks for
+  # ":subprojects:<name>:test", which Gradle cannot find; use ":<name>:test" (same tests).
+  if [[ $cmd == *":subprojects:"* ]]; then
+    local settings name
+    settings=$(cat "$2"/repo/settings.gradle "$2"/repo/settings.gradle.kts 2>/dev/null)
+    while read -r name; do
+      [[ -n $name && -d $2/repo/subprojects/$name ]] || continue
+      if ! grep -q "subprojects:$name" <<<"$settings" && grep -Eq "[\"']:?$name[\"']" <<<"$settings"; then
+        cmd=${cmd//:subprojects:$name:/:$name:}
+      fi
+    done < <(grep -o ':subprojects:[A-Za-z0-9_.-]*:' <<<"$cmd" | sed 's/^:subprojects://; s/:$//' | sort -u)
+  fi
   [[ $cmd == mvn\ * ]] && cmd="$cmd \$RB_MAVEN_REPO"
   echo "$cmd"
 }
