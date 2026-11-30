@@ -62,7 +62,13 @@ if [[ -d $W/gradle-home/caches ]]; then
   cp -rn "$W/gradle-home/caches" "$W/gradle-home/wrapper" "$C/gradle/" 2>/dev/null || true
   rm -rf "$C/gradle/caches"/*/*.lock 2>/dev/null || true
 fi
+# Mark the task warmed only if nothing is still missing; otherwise the next run tries again.
+MISSING='could not be resolved|Could not resolve|Could not transfer|Could not find artifact|Could not GET|UnknownHost|Unknown host|Network is unreachable|Connection refused|Connect timed out|in offline mode'
+if grep -qE "$MISSING" "$LOG"; then
+  echo "$ID: NOT warmed: downloads failed ($NEW new Maven files). First errors in $LOG:"
+  grep -m4 -E "$MISSING" "$LOG" | cut -c1-220 | sed 's/^/    /'
+  exit 1
+fi
 touch "$C/.warm"
 echo "$ID: warmed with network ($NEW new Maven files; log $LOG)"
-grep -m3 -E "could not be resolved|Could not resolve|Could not find artifact" "$LOG" | cut -c1-200 | sed 's/^/  still missing: /'
 exit 0

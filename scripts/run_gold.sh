@@ -43,7 +43,7 @@ if [[ $RB_RUNTIME == frozen ]]; then
   "$HERE/pull_task_images.sh" "$OUT" "$IMAGES" "$CACHE" "$ID" ||
     die "no image for $ID; nothing recorded. Fix the pull (see the log above) and run again."
   # Stage 1 may use the network: fetch what the tests need (only the agent's runs are offline)
-  "$HERE/warm_frozen.sh" "$T" "$IMAGES" "$CACHE"
+  "$HERE/warm_frozen.sh" "$T" "$IMAGES" "$CACHE" || echo "$ID: warm-up incomplete; checking anyway"
 else
   "$HERE/warm_dependencies.sh" "$T" "$CACHE" "$IMAGES"
 fi
