@@ -149,6 +149,15 @@ python3 scripts/summarize_model_access.py "$OUT" $(scripts/models.py list 1)
 cat logs/model-test-<model>-<id>.json                     # per model: started, sealed, GPUs, answers
 # later models: ROUND=2 scripts/run_benchmark.sh ; some models: MODELS="gemma-4-31b-it" ...
 
+# Or INTERACTIVELY on one GPU node (no sbatch), everything printed as it happens: image check,
+# then per model, one at a time: start vLLM -> model test -> the benchmark on all tasks -> stop.
+#   tmux new -s rb          # so a lost connection does not stop it (detach Ctrl-b d, back: tmux a -t rb)
+#   srun --account=aqua_login --partition=gpuq --gres=gpu:h200:2 --cpus-per-task=32 --mem=256G \
+#        --time=4-00:00:00 --pty bash
+#   cd ~/repairbench-java && source scripts/env.sh
+#   export RB_EXPERIMENT=replicate-round1
+#   scripts/run_all_models.sh               # RB_TEST_ONLY=1: only the tests; MODELS="...": some models
+
 # The same by hand, on one GPU node, one model at a time:
 export RB_EXPERIMENT=main-history-none
 for M in $(scripts/models.py list 1); do

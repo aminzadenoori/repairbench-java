@@ -32,6 +32,8 @@
 | `scripts/slurm_check_model_access.sh` | test | one model: sealed vLLM on all its GPUs, no internet, tensor parallel really on every GPU, every image reaches it |
 | `scripts/check_model_access.sh out IMAGES CACHE <model> <socket> [list]` | test | every image, sealed like the agent's container, asks the model one question through the agent's proxy |
 | `scripts/summarize_model_access.py out <model>...` | test | exit 1 unless every image reached every model |
+| `scripts/run_all_models.sh` | all | interactively in one srun: image check, then each model in turn: start vLLM → model test → benchmark → stop |
+| `scripts/vllm_lib.sh` | — | `vllm_start`, `vllm_wait`, `vllm_test`, `vllm_stop` (used by the two scripts around it) |
 | `scripts/run_benchmark.sh [--test-only] [--dry-run]` | all | test → gold check → benchmark, as dependent Slurm jobs, one model at a time |
 | `scripts/check_multi_gpu.sh [model] [gpus]` | 2 | on a GPU node: the model runs across all its GPUs in the sealed container |
 | `tests/e2e_fake.sh` | — | the whole pipeline with stand-ins |
