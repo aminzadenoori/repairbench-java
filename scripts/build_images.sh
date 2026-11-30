@@ -20,7 +20,7 @@ for J in $JDKS; do
 done
 if [[ -z ${SKIP_VLLM:-} ]]; then
   echo "== building $IMAGES/vllm.sif"
-  "${BUILD[@]}" --build-arg "VLLM_VERSION=${VLLM_VERSION:-v0.11.0}" "$IMAGES/vllm.sif" "$HERE/environments/vllm.def"
+  "${BUILD[@]}" --build-arg "VLLM_VERSION=${VLLM_VERSION:-v0.32.0}" "$IMAGES/vllm.sif" "$HERE/environments/vllm.def"
   sha256sum "$IMAGES/vllm.sif" | cut -d' ' -f1 > "$IMAGES/vllm.sif.sha256"
 fi
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for java (tests only)
+echo 'openjdk version "11.0.99" (fake)' >&2

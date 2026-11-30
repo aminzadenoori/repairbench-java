@@ -4,6 +4,7 @@
 # loop in the same container: its tool commands run locally (no exec prefix).
 #
 #   in_container.sh <model-socket> <port> -- <agent.py arguments...>
+#   in_container.sh <model-socket> <port> -- --ping <model>     (only: does the model answer?)
 # Exit 97: the forwarder could not start (run_agent.sh then falls back to the host agent).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -24,4 +25,8 @@ for _ in $(seq 1 50); do
 done
 [[ $up == 1 ]] || { echo "forwarder did not start on 127.0.0.1:$PORT" >&2; exit 97; }
 
+# --ping <model>: only check that the model answers through this path (scripts/check_model_access.sh)
+if [[ ${1:-} == --ping ]]; then
+  exec python3 -I "$HERE/ping_model.py" "http://127.0.0.1:$PORT/v1" "${2:?model}"
+fi
 python3 -I "$HERE/agent.py" --base-url "http://127.0.0.1:$PORT/v1" --exec-prefix '[]' "$@"

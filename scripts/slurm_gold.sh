@@ -6,6 +6,7 @@
 #   sbatch --array=1-34 scripts/slurm_gold.sh         # e.g. only the first lines
 # Element k runs line k of command_run_gold.sh. Finished instances are skipped.
 #
+#SBATCH --account=aqua_login
 #SBATCH --job-name=rb-gold
 #SBATCH --partition=gpuq
 #SBATCH --array=1-250%20

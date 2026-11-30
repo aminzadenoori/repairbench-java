@@ -104,4 +104,54 @@ if RB_RUNTIME=built RB_EXPERIMENT=e1 RB_MAX_STEPS=5 "$ROOT/scripts/run_experimen
 fi
 grep -q "other settings" "$T/x5.log" && echo "same name, other settings -> stopped" || { echo "FAIL: same name, other settings -> stopped"; exit 1; }
 
+# THE TEST before the benchmark: every task image works, and every image reaches the model.
+mkdir -p "$T/cache/tasks/demo__calc-1" && touch "$T/cache/tasks/demo__calc-1/.done"   # as pull_task_images.sh leaves it
+for RT in frozen built; do
+  rm -rf "$OUT/image_check"
+  RB_RUNTIME=$RT "$ROOT/scripts/check_task_image.sh" "$OUT" "$T/images" "$T/cache" demo__calc-1 >/dev/null
+  check "$OUT/image_check/demo__calc-1.json" "d['ok'] and d['checks']=={'image_present':'ok','caches_ready':'ok','workspace':'ok','starts_sealed':'ok','no_internet':'ok','java':'ok','build_tool':'ok'}"
+done
+python3 -I "$ROOT/scripts/summarize_image_check.py" "$OUT" > "$T/imgsum.log" && grep -q "ALL IMAGES WORK" "$T/imgsum.log" && echo "image check: all images work" || { echo "FAIL: image summary"; exit 1; }
+echo broken > "$T/images/tasks/demo__calc-1.sif.sha256"                   # image no longer matches its checksum
+rm -rf "$OUT/image_check"
+if RB_RUNTIME=frozen "$ROOT/scripts/check_task_image.sh" "$OUT" "$T/images" "$T/cache" demo__calc-1 >/dev/null; then echo "FAIL: broken image passed"; exit 1; fi
+check "$OUT/image_check/demo__calc-1.json" "not d['ok'] and d['failed']=='image_present'"
+if python3 -I "$ROOT/scripts/summarize_image_check.py" "$OUT" >/dev/null; then echo "FAIL: summary should fail"; exit 1; fi
+echo "broken image -> image check fails"
+rm -f "$T/images/tasks/demo__calc-1.sif.sha256"
+RB_RUNTIME=frozen "$ROOT/scripts/check_task_image.sh" "$OUT" "$T/images" "$T/cache" demo__calc-1 >/dev/null
+python3 -I "$ROOT/scripts/summarize_image_check.py" "$OUT" >/dev/null       # images_ok.txt again
+
+RB_RUNTIME=frozen "$ROOT/scripts/check_model_access.sh" "$OUT" "$T/images" "$T/cache" fake-model "$SOCK" >/dev/null
+check "$OUT/model_access/fake-model/demo__calc-1.json" "d['ok'] and d['via']=='container' and d['detail']['ok']"
+python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model | grep -q "ALL 1 IMAGES REACH ALL 1 MODELS" \
+  && echo "the sealed image reaches the model through the agent's proxy" || { echo "FAIL: model access"; exit 1; }
+if python3 -I "$ROOT/scripts/summarize_model_access.py" "$OUT" fake-model other-model >/dev/null; then echo "FAIL: an unchecked model must fail the summary"; exit 1; fi
+
+# The whole chain as it would be submitted (dry run): one model at a time, benchmark only after the test.
+cat > "$T/models3.json" <<'EOF'
+{"models": [{"name": "m1", "round": 1, "hf_repo": "x/m1", "tensor_parallel": 2, "vllm_args": []},
+            {"name": "m2", "round": 1, "hf_repo": "x/m2", "tensor_parallel": 1, "vllm_args": []}]}
+EOF
+DRY=$(cd "$ROOT" && RB_MODELS_CONFIG=$T/models3.json OUT=$OUT RB_EXPERIMENT=e2e scripts/run_benchmark.sh --dry-run 2>&1)
+python3 -I - "$DRY" <<'EOF' && echo "run_benchmark.sh: images -> test m1 -> test m2 -> summary -> gold -> benchmark m1 -> m2" || { echo "FAIL: run_benchmark.sh"; echo "$DRY"; exit 1; }
+import re, sys
+lines = [l for l in sys.argv[1].splitlines() if l.startswith("sbatch ")]
+what = ["slurm_check_images.sh", "summarize_image_check.py", "rb-access-m1", "rb-access-m2", "summarize_model_access.py",
+        "slurm_gold.sh", "score_gold.py", "benchmark_tasks.txt", "rb-m1", "rb-m2"]
+assert len(lines) == len(what), lines
+for line, w in zip(lines, what):
+    assert w in line, (w, line)
+dep = lambda l: re.search(r"--dependency=(\S+)", l).group(1)
+assert dep(lines[2]) == "afterok:JOB[image check summary]"
+assert dep(lines[3]) == "afterany:JOB[access test m1 (2 GPU)]"
+assert dep(lines[5]) == "afterok:JOB[access test summary]"
+assert dep(lines[9]) == "afterany:JOB[benchmark m1 (2 GPU)]"
+assert "--gres=gpu:h200:2" in lines[2] and "--gres=gpu:h200:1" in lines[3] and "RB_EXPERIMENT=e2e" in lines[9]
+assert all("--kill-on-invalid-dep=yes" in l for l in lines)
+EOF
+N_TEST=$(cd "$ROOT" && RB_MODELS_CONFIG=$T/models3.json OUT=$OUT scripts/run_benchmark.sh --dry-run --test-only 2>&1 | grep -c '^sbatch')
+[[ $N_TEST == 5 ]] && echo "--test-only submits only the test" || { echo "FAIL: --test-only ($N_TEST jobs)"; exit 1; }
+rm -f "$ROOT/logs/benchmark-experiment.txt"
+
 echo "ALL E2E CHECKS PASSED"

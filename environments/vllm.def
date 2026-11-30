@@ -1,13 +1,13 @@
-# OpenAI-compatible model server for the four open LLMs (configs/models.json).
-#   apptainer build --fakeroot --build-arg VLLM_VERSION=v0.11.0 vllm.sif environments/vllm.def
-# Pick the newest vLLM release whose notes list all four models (Qwen3-Coder-Next,
-# gpt-oss, Devstral, GLM-4.7) and record the version in the run artifacts.
+# OpenAI-compatible model server for the open LLMs in configs/models.json.
+#   apptainer build --fakeroot --build-arg VLLM_VERSION=v0.32.0 vllm.sif environments/vllm.def
+# The version must be >= every model's "min_vllm" (DeepSeek-V4-Flash: 0.20.0, GLM-5.3: 0.29.0);
+# scripts/check_setup.sh compares them. Record the version in the run artifacts.
 # Weights are NOT in the image: they are mounted read-only from MODELS_ROOT.
 Bootstrap: docker
 From: vllm/vllm-openai:{{ VLLM_VERSION }}
 
 %arguments
-    VLLM_VERSION=v0.11.0
+    VLLM_VERSION=v0.32.0
 
 %labels
     org.repairbench.runtime vllm

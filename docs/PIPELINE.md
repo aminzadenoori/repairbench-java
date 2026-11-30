@@ -64,10 +64,10 @@ Four open-weight models from Hugging Face (`configs/models.json`):
 
 | Name | Hugging Face repo |
 |---|---|
-| qwen3-coder-next | `Qwen/Qwen3-Coder-Next` |
-| gpt-oss-120b | `openai/gpt-oss-120b` |
-| devstral-small | `mistralai/Devstral-Small-2507` |
-| glm-4.7-flash | `zai-org/GLM-4.7-Flash` |
+| deepseek-v4-flash (round 1) | `deepseek-ai/DeepSeek-V4-Flash` |
+| qwen3-coder-next-fp8 (round 1) | `Qwen/Qwen3-Coder-Next-FP8` |
+| gemma-4-31b-it (round 1) | `google/gemma-4-31B-it` |
+| glm-flash, glm-5.3, gpt-oss-120b (round 2, to be confirmed) | see `configs/models.json` |
 
 One vLLM server per GPU node and model (`serve_model.sh`): an Apptainer instance with
 `--net --network none`, weights mounted read-only, Hugging Face offline. Having no network,

@@ -190,7 +190,15 @@ section "4. Models and GPU (only on the node that serves the model)"
 if have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then ok "GPU: $(nvidia-smi -L | head -1 | cut -c1-70) ($(nvidia-smi -L | wc -l) total)"; need gpu ok
 else warn "no GPU visible on this node" "fine on a login node; Stage 2 must run where nvidia-smi works"; need gpu no; fi
 if have hf || have huggingface-cli; then ok "Hugging Face CLI installed"; else warn "Hugging Face CLI missing" "pip install -U 'huggingface_hub[cli]'  (only for scripts/download_models.sh)"; need models no; fi
-[[ -s $VLLM_SIF ]] && ok "vLLM image at $VLLM_SIF" || warn "no vLLM image yet" "apptainer build --fakeroot --build-arg VLLM_VERSION=v0.11.0 \"\$VLLM_SIF\" environments/vllm.def"
+NEED=$(for m in $(scripts/models.py list 1); do scripts/models.py get "$m" min_vllm; done | sort -V | tail -1)
+if [[ -s $VLLM_SIF ]]; then
+  VV=$(apptainer exec --containall "$VLLM_SIF" python3 -c 'import vllm; print(vllm.__version__)' 2>/dev/null | tail -1 || echo "?")
+  if [[ -n $NEED && $VV != "?" && -n $VV && $(printf '%s\n%s\n' "$NEED" "$VV" | sort -V | head -1) != "$NEED" ]]; then
+    warn "vLLM image $VLLM_SIF has vLLM $VV; the round 1 models need >= $NEED" "apptainer build --fakeroot --force --build-arg VLLM_VERSION=v0.32.0 \"\$VLLM_SIF\" environments/vllm.def"
+  else ok "vLLM image at $VLLM_SIF (vLLM ${VV:-?})"; fi
+else
+  warn "no vLLM image yet" "apptainer build --fakeroot --build-arg VLLM_VERSION=v0.32.0 \"\$VLLM_SIF\" environments/vllm.def"
+fi
 N=$(find "$MODELS_ROOT" -maxdepth 2 -name config.json 2>/dev/null | wc -l)
 (( N > 0 )) && ok "$N model(s) downloaded in $MODELS_ROOT" || warn "no models downloaded yet" "scripts/download_models.sh"
 have sbatch && ok "Slurm available (sbatch) for cluster jobs" || warn "no sbatch: run jobs directly"
