@@ -12,6 +12,9 @@
 #
 # Steps, with everything printed as it happens:
 #   1. image check of every task (skips the ones that passed before); STOP unless all work
+#      (RB_ALLOW_IMAGE_FAILURES=1: go on with the ones that work)
+#   1b. gold check of those tasks (skips the ones checked before): each task's tests must fail
+#      on the original code and pass with the reference fix, offline; only those are benchmarked
 #   2. for each model (round 1 by default), ONE AT A TIME:
 #        a. start it in the sealed vLLM container on the GPUs it needs
 #        b. the model test: no internet, all its GPUs loaded, it answers, every image reaches it;
@@ -22,8 +25,8 @@
 #   3. summary of all models: $RUNS/$RB_EXPERIMENT/STATS.md
 #
 # Knobs: MODELS="a b" (default: round 1) or ROUND=2; TASKS=<file of instance ids> (default:
-#   the tasks whose image works, and that passed the gold check if out/validated_tasks.txt
-#   exists); WORKERS (default: cpus / 8, at least 1); RB_EXPERIMENT (default: a new unique
+#   the tasks whose image works AND that passed the gold check); RB_SKIP_GOLD=1 (use the gold
+#   results already there); WORKERS (default: cpus / 8, at least 1); RB_EXPERIMENT (default: a new unique
 #   name, printed); RB_ALLOW_IMAGE_FAILURES=1 (go on with the images that work);
 #   RB_TEST_ONLY=1 (only steps 1 and 2a-2b-2d, no benchmark).
 set -uo pipefail
@@ -58,12 +61,22 @@ printf '%s\n' "$IDS" | xargs -P "$WORKERS" -I{} scripts/check_task_image.sh "$OU
 ALLOW=""; [[ ${RB_ALLOW_IMAGE_FAILURES:-0} == 1 ]] && ALLOW=--allow-failures
 python3 -I scripts/summarize_image_check.py "$OUT" $ALLOW || { echo "STOP: fix the images above (or RB_ALLOW_IMAGE_FAILURES=1)"; exit 1; }
 
+# ---- 1b. every task works: the gold check (skips tasks that have a result already)
+if [[ ${RB_SKIP_GOLD:-0} != 1 && ${RB_TEST_ONLY:-0} != 1 ]]; then
+  banner "1b. gold check of the $(grep -c . "$OUT/images_ok.txt") tasks whose image works ($WORKERS at a time; hours)"
+  xargs -P "$WORKERS" -I{} scripts/run_gold.sh "$OUT" "$IMAGES" "$CACHE" {} < "$OUT/images_ok.txt" \
+    > "logs/gold-$RB_EXPERIMENT.log" 2>&1
+  python3 -I scripts/score_gold.py "$OUT" | tail -25
+fi
+
 if [[ -z ${TASKS:-} ]]; then
   TASKS=$OUT/benchmark_tasks.txt
-  if [[ -s $OUT/validated_tasks.txt ]]; then grep -Fxf "$OUT/images_ok.txt" "$OUT/validated_tasks.txt" > "$TASKS"
-  else cp "$OUT/images_ok.txt" "$TASKS"; fi
+  grep -Fxf "$OUT/images_ok.txt" "$OUT/validated_tasks.txt" > "$TASKS" 2>/dev/null || true
 fi
-echo "benchmark tasks: $(grep -c . "$TASKS") ($TASKS)"
+echo "benchmark tasks (image works + gold check passed): $(grep -c . "$TASKS" 2>/dev/null || echo 0) ($TASKS)"
+if [[ ${RB_TEST_ONLY:-0} != 1 && ! -s $TASKS ]]; then
+  echo "STOP: no task passed the gold check yet (see python3 scripts/score_gold.py \"\$OUT\")"; exit 1
+fi
 
 # ---- 2. one model at a time
 PASSED=(); FAILED=()

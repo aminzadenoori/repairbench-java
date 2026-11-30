@@ -57,7 +57,15 @@ for line in open(sys.argv[2]):
 while read -r TD; do
   if [[ $TD == MISSING* ]]; then echo "unknown task ${TD#MISSING }" >&2; continue; fi
   ID=$(basename "$TD"); RD="$RUNS/$MODEL/$ID"
-  if [[ -f $RD/result.json ]]; then echo "done already: $ID"; continue; fi
+  if [[ -f $RD/result.json ]]; then
+    # only a final result counts as done; a MISSING one (no gold check yet, crashed, no test
+    # results) is run again
+    if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("counts_in_pass_at_1") else 1)' "$RD/result.json" 2>/dev/null; then
+      echo "done already: $ID"; continue
+    fi
+    echo "again: $ID (last result: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("outcome"))' "$RD/result.json" 2>/dev/null))"
+    rm -rf "$RD"
+  fi
   "$HERE/run_agent.sh" "$OUT/$TD" "$MODEL" "$URL" "$IMAGES" "$CACHE" "$RUNS" </dev/null || true
   if [[ -f $RD/candidate.patch || -f $RD/run.json ]]; then
     "$HERE/evaluate_candidate.sh" "$OUT/$TD" "$RD" "$IMAGES" "$CACHE" </dev/null || true
