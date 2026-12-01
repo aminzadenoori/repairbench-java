@@ -67,6 +67,7 @@ if [[ ${RB_SKIP_GOLD:-0} != 1 && ${RB_TEST_ONLY:-0} != 1 ]]; then
   xargs -P "$WORKERS" -I{} scripts/run_gold.sh "$OUT" "$IMAGES" "$CACHE" {} < "$OUT/images_ok.txt" \
     > "logs/gold-$RB_EXPERIMENT.log" 2>&1
   python3 -I scripts/score_gold.py "$OUT" | tail -25
+  python3 -I scripts/report_gold.py "$OUT" || true            # why each task is in or out
 fi
 
 if [[ -z ${TASKS:-} ]]; then
@@ -122,6 +123,8 @@ unset CUDA_VISIBLE_DEVICES
 banner "3. summary"
 python3 -I scripts/summarize_model_access.py "$OUT" $MODELS || true
 if [[ ${RB_TEST_ONLY:-0} != 1 && ${#PASSED[@]} -gt 0 ]]; then
+  python3 -I scripts/report_runs.py "$RUNS/$RB_EXPERIMENT" $MODELS || true   # SOLUTION.md per task, REPORT.md
+  python3 -I scripts/export_spreadsheet.py "$OUT" "$RUNS/$RB_EXPERIMENT" || true   # everything in one .xlsx
   python3 -I scripts/summarize.py "$OUT" "$RUNS/$RB_EXPERIMENT"
   echo "results: $RUNS/$RB_EXPERIMENT/STATS.md"
 fi

@@ -131,3 +131,23 @@ GLM-4.7-Flash's licence and size on its model card.
 
 All dated tasks are from 2016–2024 (`likely_in_training_data`): use them to bring up the Java
 runtime and harness, not for contamination-safe Pass@1.
+
+## Reports: why each task is in or out, and what each LLM did
+
+Written automatically by `run_all_models.sh`; run them by hand at any time:
+
+```bash
+python3 scripts/report_gold.py "$OUT"                              # gold check
+python3 scripts/report_runs.py "$RUNS/<experiment>" [model ...]    # LLM runs
+```
+
+| File | What it holds |
+|---|---|
+| `$OUT/GOLD_REPORT.md`, `$OUT/gold_report.csv` | every task of the dataset: validated, gold_failed, image_failed or not_checked; the reason in words; the evidence (the decisive log line, the failing or flaky tests, the HTTP error of the image pull); the log path |
+| `<model>/REPORT.md`, `<model>/report.csv` | one row per task: outcome, why the agent stopped, steps, files and lines changed, fail-to-pass tests passed, the key build error |
+| `<runs>/<experiment>/repairbench_<experiment>.xlsx` (`scripts/export_spreadsheet.py "$OUT" "$RUNS/<experiment>"`) | everything in one spreadsheet. **Tasks** sheet: one row per task (all 250) with the metadata, problem statement, gold patch, gold test patch, test command, gold check status/verdict/cause/evidence, fail-to-pass tests, and per model the outcome and why, agent stop reason/steps/tokens, tests passed/failing/broken, build error, the agent's summary and the LLM-generated patch. **Summary** sheet: counts and Pass@1. One sheet per model with its patch next to the gold patch (benchmark tasks only). Needs `pip install openpyxl` (CSV otherwise) |
+| `<model>/<task>/SOLUTION.md` | the LLM's solution for one task: outcome and why, failing tests or build errors, what the agent did (stop reason, steps, tokens, its own summary), the full patch, the issue |
+
+The raw files stay next to them: `candidate.patch`, `trajectory.jsonl` (every model message and
+tool call), `agent.json`, `eval.log`, `apply.log`, `result.json`; for the gold check
+`<task>/validation/` (`verdict.json`, `oracle-*`/`base-*` logs and test results per repetition).
