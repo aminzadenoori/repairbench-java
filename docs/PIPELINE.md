@@ -103,8 +103,8 @@ round share it; then it is stopped and the next model is loaded. For each task, 
 | Outcome | Counts in Pass@1? |
 |---|---|
 | `resolved`, `unresolved`, `patch_apply_failed`, `empty_patch` | yes |
-| `build_failed`: no test results because the code with the candidate does not compile | yes (a failure: the gold check compiled the same tests on the same image) |
-| `missing_validation`, `missing_candidate`, `eval_no_test_results` (no test results for any other reason) | no, kept missing (never counted as failures) |
+| `build_failed`: the build with the candidate fails before any test result (compile error, checkstyle or another build check, a build file it changed) | yes (a failure: the gold check ran the same build on the same image and caches) |
+| `missing_validation`, `missing_candidate`, `eval_no_test_results` (no test results because of infrastructure: timeout, out of memory, a dependency missing offline with no build file changed) | no, kept missing (never counted as failures) |
 
 Rescoring after a change to these rules needs no new agent run or build:
 `scripts/rescore.sh <out_dir> <runs>/<experiment>/<model>` scores every run again from its `eval.log`.

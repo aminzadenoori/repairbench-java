@@ -8,11 +8,13 @@
 # by validation -> resolved iff every fail-to-pass AND every pass-to-pass test passes.
 #
 # Outcomes: resolved | unresolved | patch_apply_failed | empty_patch | build_failed
-#           (all count in Pass@1; build_failed = no test results because the code with the
-#           candidate does not compile: the gold check compiled the same tests on the same image
-#           with the gold patch, so a compile error here is the candidate's)
+#           (all count in Pass@1; build_failed = the build with the candidate fails before any
+#           test result: compile error, a build check such as checkstyle, or a build file the
+#           candidate changed. The gold check ran the same build on the same image and caches
+#           with the gold patch, so the candidate is the difference)
 #           missing_validation | missing_candidate | eval_no_test_results (kept MISSING,
-#           never counted as failures: no test results for any other reason, e.g. infrastructure)
+#           never counted as failures: no test results because of infrastructure, e.g.
+#           timeout, out of memory, a dependency missing offline with no build file changed)
 #
 # RB_RESCORE=1: do not build again; score the existing eval.log / eval_tests.json of <run_dir>.
 set -euo pipefail
@@ -28,16 +30,27 @@ write() {  # <outcome> [results.json]
   python3 -I - "$1" "$VERDICT" "${2:-}" "$RUN/result.json" <<'EOF'
 import json, os, re, sys
 outcome, verdict_path, results_path, out = sys.argv[1:5]
-# A compile error in the build: Maven, Gradle or javac wording. Infrastructure failures
-# (dependency missing offline, timeout) do not match and stay missing.
-COMPILE = re.compile(r"COMPILATION ERROR|Compilation failure|Execution failed for task '[^']*:compile\w*Java'"
-                     r"|> Task \S*:compile\w*Java FAILED|^\S+\.java:\d+: error: ", re.M)
+# The gold check ran the SAME test command on the SAME image and caches with the gold patch and
+# got test results. So a build that now fails before any test result is the candidate's failure
+# (compile error, checkstyle/enforcer/other build check, a build file it broke) unless the log
+# shows an infrastructure fault. A dependency missing offline counts as infrastructure, unless
+# the candidate changed a build file (it then asked for something the task never needed).
+FAILED = re.compile(r"BUILD FAILURE|FAILURE: Build failed|COMPILATION ERROR|Compilation failure"
+                    r"|> Task \S+ FAILED|^\S+\.java:\d+: error: ", re.M)
+INFRA = re.compile(r"[Tt]imed? ?out|Killed|OutOfMemoryError|No space left|Cannot allocate memory"
+                   r"|Could not create the Java Virtual Machine|FATAL: ")
 OFFLINE = re.compile(r"offline mode|Could not resolve|Failure to find|Non-resolvable|Could not find artifact"
                      r"|Could not transfer|Could not GET")
-def compile_error(log):
-    try: text = open(log, errors="replace").read()
+BUILD_FILES = re.compile(r"^\+\+\+ b/(\S*/)?(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?"
+                         r"|gradle\.properties|\.mvn/\S+)$", re.M)
+def candidate_build_failure(run_dir):
+    try: text = open(os.path.join(run_dir, "eval.log"), errors="replace").read()
     except OSError: return False
-    return bool(COMPILE.search(text)) and not OFFLINE.search(text)
+    if not FAILED.search(text) or INFRA.search(text): return False
+    if OFFLINE.search(text):
+        try: return bool(BUILD_FILES.search(open(os.path.join(run_dir, "candidate.patch"), errors="replace").read()))
+        except OSError: return False
+    return True
 res = {"outcome": outcome}
 if results_path and os.path.exists(results_path) and os.path.exists(verdict_path):
     v = json.load(open(verdict_path)); r = json.load(open(results_path))
@@ -49,7 +62,7 @@ if results_path and os.path.exists(results_path) and os.path.exists(verdict_path
     res["f2p_total"], res["p2p_total"] = len(f2p), len(p2p)
     if outcome == "scored":
         if not r:
-            res["outcome"] = "build_failed" if compile_error(os.path.join(os.path.dirname(out), "eval.log")) else "eval_no_test_results"
+            res["outcome"] = "build_failed" if candidate_build_failure(os.path.dirname(out)) else "eval_no_test_results"
         else:
             res["outcome"] = "resolved" if not res["f2p_failing"] and not res["p2p_failing"] else "unresolved"
 res["counts_in_pass_at_1"] = res["outcome"] in ("resolved", "unresolved", "patch_apply_failed", "empty_patch", "build_failed")
