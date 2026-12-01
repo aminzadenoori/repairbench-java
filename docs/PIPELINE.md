@@ -103,7 +103,11 @@ round share it; then it is stopped and the next model is loaded. For each task, 
 | Outcome | Counts in Pass@1? |
 |---|---|
 | `resolved`, `unresolved`, `patch_apply_failed`, `empty_patch` | yes |
-| `missing_validation`, `missing_candidate`, `eval_no_test_results` | no, kept missing (never counted as failures) |
+| `build_failed`: no test results because the code with the candidate does not compile | yes (a failure: the gold check compiled the same tests on the same image) |
+| `missing_validation`, `missing_candidate`, `eval_no_test_results` (no test results for any other reason) | no, kept missing (never counted as failures) |
+
+Rescoring after a change to these rules needs no new agent run or build:
+`scripts/rescore.sh <out_dir> <runs>/<experiment>/<model>` scores every run again from its `eval.log`.
 
 `summarize.py` reports Pass@1 per model over all validated tasks, over the tasks every model
 was scored on, and per repository.
