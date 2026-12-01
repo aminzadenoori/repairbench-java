@@ -8,6 +8,7 @@
 # Knobs: RB_HISTORY=none|base (default none, like the C++ no-history pilot),
 #   RB_MAX_STEPS (100), RB_MAX_SECONDS (3600), RB_TEMPERATURE (0), KEEP_WORKSPACE=1,
 #   RB_ALLOW_UNVALIDATED=1 (run tasks without a valid_fail_to_pass verdict),
+#   RB_LOOP_GUARD (3: from the 3rd identical tool call in a row it is not run again; 0: off),
 #   RB_AGENT_WHERE=container|host (default container; see below), RB_PROXY_PORT (8000).
 #
 # Fresh workspace from repo.bundle (no remote) -> offline Apptainer instance on the profile
@@ -97,7 +98,7 @@ if [[ $STATUS == ok && $WHERE == container ]]; then
 fi
 AGENT_ARGS=(--model "$MODEL" --repo-dir /work/repo
   --max-steps "${RB_MAX_STEPS:-100}" --max-seconds "${RB_MAX_SECONDS:-3600}"
-  --temperature "${RB_TEMPERATURE:-0}")
+  --temperature "${RB_TEMPERATURE:-0}" --loop-guard "${RB_LOOP_GUARD:-3}")
 LIMIT=$(( ${RB_MAX_SECONDS:-3600} + 900 ))       # hard stop for the whole agent run
 
 if [[ $STATUS == ok && $WHERE == container ]]; then

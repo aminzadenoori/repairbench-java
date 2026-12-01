@@ -21,7 +21,13 @@ repository and .git off limits. Uses only the Python standard library.
     python3 agent.py --base-url http://127.0.0.1:8000/v1 --model qwen3-coder-next-fp8 \
         --exec-prefix '["apptainer","exec","--pwd","/work/repo","instance://rb_x"]' \
         --repo-dir /work/repo --problem problem_statement.md \
-        --trajectory traj.jsonl [--max-steps 100] [--max-seconds 3600]
+        --trajectory traj.jsonl [--max-steps 100] [--max-seconds 3600] [--loop-guard 3]
+
+Loop guard: a model can call the same tool with the same arguments over and over (seen with
+greedy decoding: one `cat` 95 times in a row until the step limit). From the --loop-guard-th
+identical call in a row the call is not run again; the model gets a note that the output is
+unchanged and it should act differently. After --loop-stop identical calls in a row the run
+stops (stop_reason "repetition_loop"). --loop-guard 0 turns this off.
 """
 from __future__ import annotations
 
@@ -226,6 +232,10 @@ def main() -> int:
     ap.add_argument("--max-seconds", type=int, default=3600)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--loop-guard", type=int, default=3,
+                    help="from this identical tool call in a row on, do not run it again (0: off)")
+    ap.add_argument("--loop-stop", type=int, default=10,
+                    help="stop after this many identical tool calls in a row")
     a = ap.parse_args()
 
     box = Sandbox(json.loads(a.exec_prefix), a.repo_dir)
@@ -235,6 +245,7 @@ def main() -> int:
     traj = a.trajectory.open("w", encoding="utf-8")
     start, steps, idle, stop, summary = time.time(), 0, 0, "max_steps", ""
     usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    last_call, same, guarded = None, 0, 0   # loop guard: identical tool calls in a row
 
     def log(kind: str, **kw):
         traj.write(json.dumps({"t": round(time.time() - start, 1), "step": steps, "kind": kind, **kw}) + "\n")
@@ -273,10 +284,23 @@ def main() -> int:
         finished = False
         for c in calls:
             name = c["function"]["name"]
+            key = (name, c["function"].get("arguments") or "")
+            same = same + 1 if key == last_call else 1
+            last_call = key
+            if a.loop_guard and same >= a.loop_stop:
+                stop = "repetition_loop"
             try:
                 args = json.loads(c["function"].get("arguments") or "{}")
             except json.JSONDecodeError:
+                args = None
+            if args is None:
                 args, result = {}, "error: arguments were not valid JSON"
+            elif a.loop_guard and same >= a.loop_guard and name != "finish":
+                guarded += 1
+                result = (f"note: you have now made exactly this {name} call {same} times in a row; it was "
+                          "not run again because its output is the one already shown above, unchanged. "
+                          "Use that output and do something different: edit the code with str_replace or "
+                          "write_file, run a different command, or call finish.")
             else:
                 try:
                     if name == "bash":
@@ -296,9 +320,12 @@ def main() -> int:
         if finished:
             stop = "finished"
             break
+        if stop == "repetition_loop":
+            break
 
     res = {"model": a.model, "stop_reason": stop, "steps": steps,
-           "seconds": round(time.time() - start, 1), "usage": usage, "summary": summary}
+           "seconds": round(time.time() - start, 1), "usage": usage, "summary": summary,
+           "loop_guard": a.loop_guard, "calls_not_repeated": guarded}
     log("end", **res)
     traj.close()
     if a.result:
