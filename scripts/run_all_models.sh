@@ -104,7 +104,8 @@ for M in $MODELS; do
     done
     while [[ -n $(jobs -rp | grep -v "^$VLLM_PID$") ]]; do       # progress every 5 minutes
       sleep 300
-      DONE=$(find "$RUNS/$RB_EXPERIMENT/$M" -name result.json 2>/dev/null | wc -l)
+      DONE=0   # only this run's tasks (an older run in the same experiment may have left others)
+      while read -r t; do [[ -f $RUNS/$RB_EXPERIMENT/$M/$t/result.json ]] && DONE=$((DONE + 1)); done < "$TASKS"
       echo "  $(date '+%H:%M')  $M: $DONE / $(grep -c . "$TASKS") tasks evaluated"
     done
     LEFT=$(jobs -rp | grep -v "^$VLLM_PID$" || true)
