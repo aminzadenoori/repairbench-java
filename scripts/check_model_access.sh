@@ -33,7 +33,7 @@ if [[ ${1:-} == --one ]]; then    # internal: one task
     ANSWER=$(curl -s --max-time 600 --unix-socket "$SOCK" http://localhost/v1/chat/completions \
       -H 'Content-Type: application/json' \
       -d "{\"model\":\"$MODEL\",\"max_tokens\":32,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the single word OK.\"}]}" 2>>"$LOG")
-    python3 -I -c 'import json,sys; m=json.loads(sys.argv[1])["choices"][0]["message"]; sys.exit(0 if (m.get("content") or m.get("reasoning_content") or m.get("tool_calls")) else 1)' "$ANSWER" 2>>"$LOG" && OK=true
+    python3 -I -c 'import json,sys; m=json.loads(sys.argv[1])["choices"][0]["message"]; sys.exit(0 if (m.get("role") == "assistant" or m.get("content") or m.get("reasoning_content") or m.get("reasoning") or m.get("tool_calls")) else 1)' "$ANSWER" 2>>"$LOG" && OK=true
     ANSWER=$(python3 -I -c 'import json,sys; print(json.dumps({"raw": sys.argv[1][:200]}))' "$ANSWER")
   else
     ANSWER=$(timeout 900 "${SEALED[@]}" bash /rb/agent/in_container.sh "/rb/sock/$(basename "$SOCK")" 8000 -- --ping "$MODEL" 2>>"$LOG" | tail -1)

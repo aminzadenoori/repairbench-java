@@ -17,8 +17,10 @@ req = urllib.request.Request(url + "/chat/completions", data=body, headers={"Con
 try:
     with urllib.request.urlopen(req, timeout=600) as r:
         msg = json.load(r)["choices"][0]["message"]
-    answer = (msg.get("content") or msg.get("reasoning_content") or "").strip()
-    ok = bool(answer) or bool(msg.get("tool_calls"))
+    # The question is whether the model is reachable: any well-formed reply counts, also one
+    # whose few tokens all went to reasoning (content null, e.g. DeepSeek-V4 with a reasoning parser).
+    answer = (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+    ok = msg.get("role") == "assistant" or bool(answer) or bool(msg.get("tool_calls"))
     print(json.dumps({"ok": ok, "model": model, "answer": answer[:80]}))
     sys.exit(0 if ok else 1)
 except Exception as e:  # noqa: BLE001 - report any failure as a result line
