@@ -23,6 +23,7 @@ fi
 echo "experiment $EXP  ->  $RUNS/$MODEL/"
 
 # Settings that change results: recorded on the first run, and a resume must use the same ones.
+export RB_REQUEST_EXTRA=$("$HERE/models.py" get "$MODEL" request_extra 2>/dev/null || true)
 python3 -I -c "$(cat <<'PY'
 import json, os, sys
 path, model, commit = sys.argv[1:4]
@@ -30,6 +31,8 @@ e = os.environ
 now = {"model": model, "runtime": e.get("RB_RUNTIME", "built"), "history": e.get("RB_HISTORY", "none"),
        "max_steps": e.get("RB_MAX_STEPS", "100"), "max_seconds": e.get("RB_MAX_SECONDS", "3600"),
        "temperature": e.get("RB_TEMPERATURE", "0"), "agent_where": e.get("RB_AGENT_WHERE", "container")}
+if e.get("RB_REQUEST_EXTRA"):   # per-model request fields (configs/models.json request_extra), e.g. thinking off
+    now["request_extra"] = e["RB_REQUEST_EXTRA"]
 if os.path.exists(path):
     old = json.load(open(path))
     diff = {k: [old.get(k), v] for k, v in now.items() if old.get(k) != v}

@@ -2,7 +2,8 @@
 """Read configs/models.json, so shell scripts don't each parse it.
 
     models.py list [round]          model names, one per line (all, or only that round)
-    models.py get <name> <field>    one field, e.g. tensor_parallel, hf_repo, min_vllm
+    models.py get <name> <field>    one field, e.g. tensor_parallel, hf_repo, min_vllm,
+                                    request_extra (JSON: extra fields for every agent request)
     models.py args <name>           the model's vllm_args, one per line
 """
 import json
@@ -32,7 +33,7 @@ def main(argv):
     if cmd == "get":
         default = {"tensor_parallel": 1, "round": 1, "min_vllm": ""}
         v = m.get(rest[1], default.get(rest[1], ""))
-        print(v); return 0
+        print(json.dumps(v) if isinstance(v, (dict, list)) else v); return 0
     if cmd == "args":
         print("\n".join(m.get("vllm_args", []))); return 0
     print(f"unknown command {cmd}", file=sys.stderr); return 2

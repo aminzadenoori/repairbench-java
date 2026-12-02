@@ -232,6 +232,8 @@ def main() -> int:
     ap.add_argument("--max-seconds", type=int, default=3600)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--extra-body", default="",
+                    help='JSON merged into every chat request, e.g. {"chat_template_kwargs": {"thinking": false}}')
     ap.add_argument("--loop-guard", type=int, default=3,
                     help="from this identical tool call in a row on, do not run it again (0: off)")
     ap.add_argument("--loop-stop", type=int, default=10,
@@ -239,6 +241,7 @@ def main() -> int:
     a = ap.parse_args()
 
     box = Sandbox(json.loads(a.exec_prefix), a.repo_dir)
+    extra = json.loads(a.extra_body) if a.extra_body.strip() else {}
     problem = a.problem.read_text(encoding="utf-8")
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": "Fix this issue in the repository:\n\n" + problem}]
@@ -259,7 +262,7 @@ def main() -> int:
         try:
             resp = chat(a.base_url, {"model": a.model, "messages": messages, "tools": TOOLS,
                                      "tool_choice": "auto", "temperature": a.temperature,
-                                     "max_tokens": a.max_tokens}, a.api_key)
+                                     "max_tokens": a.max_tokens, **extra}, a.api_key)
         except RuntimeError as e:
             stop = "context_or_request_error" if str(e).startswith("bad_request") else "model_server_error"
             log("error", error=str(e))
@@ -325,7 +328,7 @@ def main() -> int:
 
     res = {"model": a.model, "stop_reason": stop, "steps": steps,
            "seconds": round(time.time() - start, 1), "usage": usage, "summary": summary,
-           "loop_guard": a.loop_guard, "calls_not_repeated": guarded}
+           "loop_guard": a.loop_guard, "calls_not_repeated": guarded, "extra_body": extra}
     log("end", **res)
     traj.close()
     if a.result:

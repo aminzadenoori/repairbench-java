@@ -13,7 +13,9 @@
       "vllm_args": ["--trust-remote-code", "--kv-cache-dtype", "fp8", "--block-size", "256",
                     "--enable-expert-parallel", "--tokenizer-mode", "deepseek_v4",
                     "--enable-auto-tool-choice", "--tool-call-parser", "deepseek_v4",
-                    "--reasoning-parser", "deepseek_v4"]
+                    "--reasoning-parser", "deepseek_v4"],
+      "request_extra": {"chat_template_kwargs": {"thinking": false}},
+      "_request_note": "Sent with every agent request. DeepSeek-V4 reasons per request (Non-think / Think High / Think Max, via chat_template_kwargs): thinking off (Non-think) for speed on 2 x H200."
     },
     {
       "name": "qwen3-coder-next-fp8",

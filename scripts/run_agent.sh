@@ -99,6 +99,8 @@ fi
 AGENT_ARGS=(--model "$MODEL" --repo-dir /work/repo
   --max-steps "${RB_MAX_STEPS:-100}" --max-seconds "${RB_MAX_SECONDS:-3600}"
   --temperature "${RB_TEMPERATURE:-0}" --loop-guard "${RB_LOOP_GUARD:-3}")
+EXTRA=$("$RB_SCRIPTS/models.py" get "$MODEL" request_extra 2>/dev/null || true)   # e.g. thinking off
+[[ -n $EXTRA ]] && AGENT_ARGS+=(--extra-body "$EXTRA")
 LIMIT=$(( ${RB_MAX_SECONDS:-3600} + 900 ))       # hard stop for the whole agent run
 
 if [[ $STATUS == ok && $WHERE == container ]]; then
